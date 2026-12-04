@@ -85,7 +85,7 @@ class BridgeMCU:
     run_skill on the sketch only STARTS a skill; this class polls skill_state until it is
     idle. So the MCU never blocks, `halt` (MQTT thread) is handled at once, and the polling
     doubles as the heartbeat (the sketch sits if Python is silent > 5 s while moving).
-    No battery sensing (Ryan, 12-03): battery_v is None and battery_ok always True.
+    No battery sensing (RQD2, 12-03): battery_v is None and battery_ok always True.
     No IMU yet: the sketch reports imu=false and upright=true (falls are not detected).
     """
 

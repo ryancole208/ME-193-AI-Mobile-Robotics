@@ -44,7 +44,7 @@ MSG_REPHRASE = "I didn't understand, please rephrase."
 
 
 class PlanError(Exception):
-    """Raised with the reply text to send to Ryan."""
+    """Raised with the reply text to send to RQD2."""
 
 
 def parse_plan(text):

@@ -2,17 +2,17 @@
 
 Run:  python quadbot_mqtt.py
 Then type commands at the prompt:
-    wave hello            -> sent to ME193/q/ryan/cmd
-    ?                     -> sent to ME193/q/ryan/status (asks for a status reply)
+    wave hello            -> sent to ME193/q/RQD2/cmd
+    ?                     -> sent to ME193/q/RQD2/status (asks for a status reply)
     stop                  -> halts the robot at once
     quit                  -> exit this program (Ctrl+C also works)
-Everything the robot says (on ME193/q/ryan) is printed as it arrives.
+Everything the robot says (on ME193/q/RQD2) is printed as it arrives.
 """
 import time
 
 from mqttlib import MQTTClient
 
-BASE = "ME193/q/ryan"
+BASE = "ME193/q/RQD2"
 CMD_TOPIC = BASE + "/cmd"
 STATUS_TOPIC = BASE + "/status"
 

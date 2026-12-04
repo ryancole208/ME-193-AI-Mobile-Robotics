@@ -16,13 +16,13 @@
 //     centre of mass is inside the triangle of the three feet on the ground;
 //   - turning is skid steering (left and right legs push in opposite directions).
 //
-// Walking is a placeholder: Ryan's RL policy (MJLab sim) will replace walkJoints() as the
+// Walking is a placeholder: RQD2's RL policy (MJLab sim) will replace walkJoints() as the
 // source of the 8 joint targets for straight walking. The sketch only needs "8 joint
 // targets per GAIT_HZ tick", so keep that seam when swapping it.
 #pragma once
 #include <math.h>
 
-// ---- geometry (Ryan, 12-03) ----
+// ---- geometry (RQD2, 12-03) ----
 const float L_UPPER = 42.0f;   // mm, hip axis -> knee axis
 const float L_LOWER = 40.0f;   // mm, knee axis -> foot tip   (max reach 82 mm)
 
@@ -36,13 +36,13 @@ struct GaitParams {
   float sway;     // mm, fore/aft body shift before each leg lifts
   float gap;      // 0..1, part of each quarter cycle with all 4 feet down (sway happens here)
   float bias;     // mm, constant fore/aft offset of every foot (+ = feet forward = body/COM BACK).
-                  //     The robot is front heavy (Ryan, 12-03), so a + bias moves the COM back
+                  //     The robot is front heavy (RQD2, 12-03), so a + bias moves the COM back
                   //     over the support feet. Part of the home pose, so all motions use it.
   float turnStride; // mm per cycle for each side when turning (skid steer; smaller than walking)
   float turnSway;   // mm, sway while turning (skid-steered feet make the support triangle smaller)
   float waveLean;   // mm, wave: how far the REAR feet move forward under the body (front feet +4)
   float waveFlKnee; // deg, wave: straighten the FL knee by this much while FR is up, so the FL
-                    //      foot presses firmly on the floor (Ryan, 12-03: it bent too much)
+                    //      foot presses firmly on the floor (RQD2, 12-03: it bent too much)
 };
 // Defaults (42/40 mm links): P_STAND (hip 15 / knee -30) is ~79 mm high.
 // Limits that bind: front knee min -65 -> foot no closer than ~69 mm to the hip (caps
@@ -144,7 +144,7 @@ inline void walkJoints(const GaitParams &p, float t, float dur, float strideL, f
 }
 
 // ---------------------------------------------------------------- wave
-// v3 (12-03, Ryan: v2 still fell onto FR). Balance on FL + RL + RR needs the centre of
+// v3 (12-03, RQD2: v2 still fell onto FR). Balance on FL + RL + RR needs the centre of
 // mass BEHIND the line FL foot -> RR foot. With the feet under the hips (v1/v2) that line
 // runs through the middle of the body and the front-heavy robot tips forward. So, with all
 // four feet down, slide them FORWARD under the body (front waveLean+4, rear waveLean) and

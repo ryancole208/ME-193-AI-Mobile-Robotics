@@ -16,7 +16,7 @@ SEQ = [(OK, "walk forward 3 steps then sit"),
        (OK, "Show me you're tired"),
        (LOW, "Only walk if your battery is fine"),
        (OK, "Only walk if your battery is fine"),
-       (OK, "Type Hi on the LED matrix and then send 'I am done' to ME193/q/ryan")]
+       (OK, "Type Hi on the LED matrix and then send 'I am done' to ME193/q/RQD2")]
 hist = []; tot = []; COMPACT = K < 0; K = max(K, 0); prev = (None, None)
 for st, req in SEQ:
     sl = P.state_string(st["posture"], st["battery_v"], st["battery_ok"], st["pitch"], st["roll"], st["upright"])

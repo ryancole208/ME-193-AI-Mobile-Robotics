@@ -34,7 +34,7 @@ BROKER = "test.mosquitto.org"
 PORT = 1883
 
 # ---- MQTT topics (spec section 4) ----
-TOPIC_CMD = "ME193/q/ryan/cmd"
-TOPIC_STATUS = "ME193/q/ryan/status"
-TOPIC_OUT = "ME193/q/ryan"
-TOPIC_MOCK = "ME193/q/ryan/mock"   # only subscribed when MOCK_MCU: "battery=4.2", "upright=no", "reset"
+TOPIC_CMD = "ME193/q/RQD2/cmd"
+TOPIC_STATUS = "ME193/q/RQD2/status"
+TOPIC_OUT = "ME193/q/RQD2"
+TOPIC_MOCK = "ME193/q/RQD2/mock"   # only subscribed when MOCK_MCU: "battery=4.2", "upright=no", "reset"

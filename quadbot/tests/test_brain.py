@@ -25,9 +25,9 @@ def check(name, cond):
 
 # 1. normal plan incl. send + compact memory
 T0 = time.time(); out.clear()
-llm.plans = ['{"actions":[{"skill":"stand"},{"skill":"send","topic":"ME193/q/ryan/x","message":"hi"}],"reply":"Done!"}']
+llm.plans = ['{"actions":[{"skill":"stand"},{"skill":"send","topic":"ME193/q/RQD2/x","message":"hi"}],"reply":"Done!"}']
 b._on_cmd("stand and say hi"); time.sleep(0.1); wait_idle()
-check("send + reply", [o[1:] for o in out] == [("ME193/q/ryan/x", "hi"), (config.TOPIC_OUT, "Done!")])
+check("send + reply", [o[1:] for o in out] == [("ME193/q/RQD2/x", "hi"), (config.TOPIC_OUT, "Done!")])
 check("posture standing", m.get_state()["posture"] == "standing")
 llm.plans = ['{"actions":[],"reply":"ok"}']; b._on_cmd("again"); time.sleep(0.1); wait_idle()
 check("compact memory in prompt", 'Previous request: stand and say hi' in llm.last_msg and '"skill": "stand"' in llm.last_msg)

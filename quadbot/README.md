@@ -105,10 +105,10 @@ login, no TLS. Broker and topics are constants in `python/config.py`.
 
 | Topic | Use |
 |---|---|
-| `ME193/q/ryan/cmd` | natural-language request; `stop` = halt now (no LLM) |
-| `ME193/q/ryan/status` | any message -> status JSON (no LLM) |
-| `ME193/q/ryan` | everything the robot says |
-| `ME193/q/ryan/mock` | mock mode only: `battery=4.2`, `upright=no`, `reset` |
+| `ME193/q/RQD2/cmd` | natural-language request; `stop` = halt now (no LLM) |
+| `ME193/q/RQD2/status` | any message -> status JSON (no LLM) |
+| `ME193/q/RQD2` | everything the robot says |
+| `ME193/q/RQD2/mock` | mock mode only: `battery=4.2`, `upright=no`, `reset` |
 
 The broker is public: anyone who knows the topic can command the robot. `stop` and
 the MCU safety limits still apply.

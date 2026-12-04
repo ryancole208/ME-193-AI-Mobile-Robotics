@@ -321,7 +321,7 @@ const Pose P_LIE     = { 50, -65, -50,  65};   // lowest pose; rear-LEFT hip get
                                                // (orig 12-03: P_LIE = P_CROUCH = {30, -60, -30, 60};
                                                //  then {40, -60, -40, 60}; then this)
 // Rear-left hip trim for lie_down only: at -50 that foot floated ~1 mm, so it got
-// 5 deg less rotation (-45). Didn't help (12-03) -> 0, legs symmetric again; Ryan is
+// 5 deg less rotation (-45). Didn't help (12-03) -> 0, legs symmetric again; RQD2 is
 // refitting the RL hip horn instead (may be off by a tooth). Was: 5.
 const int8_t LIE_RL_HIP_TRIM = 0;
 const Pose P_BOW     = { 30, -60, -5,   10};   // front crouched, rear nearly straight
@@ -392,7 +392,7 @@ String startSkill(const String &name) {
 // The math is in gait.h (time -> 8 joint targets). Here: first move to the home pose
 // (synchronized, at the normal slew limit, enabling limp joints), then every 1/GAIT_HZ s
 // set the 8 targets (rate = SLEW_MAX so the servos track the motion; CAL clamps as always),
-// and finally go back to the stand pose. Walking is a placeholder for Ryan's RL policy,
+// and finally go back to the stand pose. Walking is a placeholder for RQD2's RL policy,
 // which will plug in as another source of the same 8 targets per tick.
 const char *MOTION_NAMES[] = {"", "walk", "turn", "wave", "wiggle"};
 GaitParams gait = GAIT_DEFAULT;
@@ -790,7 +790,7 @@ String halt() {
 }
 
 // get_state(): JSON for Python. No IMU -> imu=false and upright=true (falls can't be
-// detected; Python treats it as "unknown, assume upright"). No battery sensing (Ryan).
+// detected; Python treats it as "unknown, assume upright"). No battery sensing (RQD2).
 String getState() {
   heartbeat();
   float p = 0, r = 0;

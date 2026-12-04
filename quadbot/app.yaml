@@ -1,0 +1,7 @@
+name: Quadbot
+description: LLM-controlled 8-DOF quadruped. Qwen 3.5 0.8B turns MQTT requests into skills; the MCU runs servos, IMU and safety reflexes.
+ports: []
+bricks:
+- arduino:llm:
+    model: llamacpp:Qwen3.5-0.8B-Q4_0
+icon: 🐕

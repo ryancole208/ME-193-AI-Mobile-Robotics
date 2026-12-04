@@ -9,3 +9,4 @@ Midterm/Godot Game/pingpong-game/audio/music/BackOnTrackFull.mp3
 *.import
 *.mp3
 *.json
+!quadbot/tools/calibration.json

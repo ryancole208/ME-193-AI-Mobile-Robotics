@@ -12,7 +12,7 @@ import time
 
 from mqttlib import MQTTClient
 
-BASE = "ME193/q/RQD2"
+BASE = "ME193/q/ryan"
 CMD_TOPIC = BASE + "/cmd"
 STATUS_TOPIC = BASE + "/status"
 

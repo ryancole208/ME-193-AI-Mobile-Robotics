@@ -23,7 +23,7 @@
 //
 // Motion tuning / checks (sketch/gait.h):
 //   gait_get()            -> current gait parameters
-//   gait_set(name, value) -> period (s) | stride | lift | height | sway | bias | turn_stride | turn_sway | wave_lean (mm)
+//   gait_set(name, value) -> period (s) | stride | lift | height | sway | bias | turn_stride | turn_sway | wave_lean | roll (mm)
 //                            | wave_fl_knee (deg)
 //                            | gap (0-1) | reset; not while moving
 //   motion_check(name, n) -> runs a motion's math WITHOUT moving: per-joint range vs CAL limits,
@@ -31,7 +31,7 @@
 //
 // Diagnostics below bypass the calibration (raw servo degrees) and release that joint:
 //
-// Bridge functions (all via provide_safe, so they run in loop() and can use I2C):
+// Bridge functions (provide_safe + Locked<fn>: they never run at the same time as loop(); see loop_lock.h):
 //   ping(int n)        -> "pong n=<n> t=<millis>"      Bridge round-trip test
 //   hw_status()        -> I2C scan + PCA9685/MPU-6050 found?
 //   get_imu()          -> "pitch=.. roll=.." (accelerometer only; filter comes in Session 3)
@@ -96,6 +96,10 @@ bool i2cProbe(uint8_t addr) {
   return w.endTransmission() == 0;
 }
 
+// What each PCA channel SHOULD hold (see pcaSet / pcaGuardUpdate below).
+uint16_t pcaShadowOn[16], pcaShadowOff[16];   // what each channel SHOULD hold (set in pcaBegin)
+uint32_t pcaWriteRetries = 0, pcaWriteFails = 0, pcaGuardFixes = 0;
+
 // 50 Hz: prescale = round(25 MHz / (4096 * 50)) - 1 = 121 (internal oscillator, +-~5%)
 bool pcaBegin() {
   if (!i2cProbe(PCA_ADDR)) return false;
@@ -108,26 +112,57 @@ bool pcaBegin() {
   i2cWrite(PCA_ADDR, 0xFD, 0x10);
   i2cWrite(PCA_ADDR, 0x00, 0x20);        // MODE1: wake, register auto-increment
   delay(1);                              // oscillator start-up (needs 500 us)
+  for (int ch = 0; ch < 16; ch++) { pcaShadowOn[ch] = 0; pcaShadowOff[ch] = 0x1000; }  // = ALL_LED full-off
   return true;
+}
+
+// 12-08: the shared header I2C bus corrupts ~2-5% of transfers (measured with the servo
+// battery OFF: PRE_SCALE read back as 189 / 250 instead of 121). An unchecked bad write gives
+// a servo a wild pulse (or hits another channel), which then stays until that channel is
+// written again -> servos thrash. So every channel write is read back and retried, and
+// pcaGuardUpdate() (in loop) keeps re-checking all registers against what we last wrote.
+
+bool pcaWriteRaw(uint8_t ch, uint16_t on, uint16_t off) {
+  I2C.beginTransmission(PCA_ADDR);
+  I2C.write(0x06 + 4 * ch);              // LEDn_ON_L, auto-increment through ON_H, OFF_L, OFF_H
+  I2C.write(on & 0xFF); I2C.write(on >> 8);
+  I2C.write(off & 0xFF); I2C.write(off >> 8);
+  return I2C.endTransmission() == 0;
+}
+
+// Read a channel's 4 registers back. false on I2C error.
+bool pcaReadCh(uint8_t ch, uint16_t &on, uint16_t &off) {
+  I2C.beginTransmission(PCA_ADDR);
+  I2C.write(0x06 + 4 * ch);
+  if (I2C.endTransmission(false) != 0) return false;
+  if (I2C.requestFrom(PCA_ADDR, (uint8_t)4) != 4) return false;
+  uint8_t b[4];
+  for (int i = 0; i < 4; i++) b[i] = I2C.read();
+  on = b[0] | (b[1] << 8); off = b[2] | (b[3] << 8);
+  return true;
+}
+
+// Write one channel and make sure it took (read back, up to 3 tries).
+void pcaSet(uint8_t ch, uint16_t on, uint16_t off) {
+  pcaShadowOn[ch] = on; pcaShadowOff[ch] = off;
+  for (int t = 0; t < 3; t++) {
+    uint16_t ron, roff;
+    if (pcaWriteRaw(ch, on, off) && pcaReadCh(ch, ron, roff) && ron == on && roff == off) return;
+    pcaWriteRetries++;
+  }
+  pcaWriteFails++;                       // pcaGuardUpdate() keeps trying
+  Monitor.println("PCA write failed ch " + String(ch));
 }
 
 // Pulse width in microseconds on one channel (period = 20000 us = 4096 ticks).
 void pcaPulseUs(uint8_t ch, uint16_t us) {
   uint16_t off = (uint32_t)us * 4096UL / 20000UL;
-  I2C.beginTransmission(PCA_ADDR);
-  I2C.write(0x06 + 4 * ch);              // LEDn_ON_L
-  I2C.write(0); I2C.write(0);            // ON at tick 0
-  I2C.write(off & 0xFF); I2C.write(off >> 8);
-  I2C.endTransmission();
+  pcaSet(ch, 0, off);                    // ON at tick 0
 }
 
 // Channel full-off (no pulses -> servo goes limp).
 void pcaOff(uint8_t ch) {
-  I2C.beginTransmission(PCA_ADDR);
-  I2C.write(0x06 + 4 * ch);              // LEDn_ON_L
-  I2C.write(0); I2C.write(0);
-  I2C.write(0); I2C.write(0x10);         // LEDn_OFF_H bit 4 = full-off
-  I2C.endTransmission();
+  pcaSet(ch, 0, 0x1000);                 // LEDn_OFF_H bit 4 = full-off
 }
 
 // Angle -> pulse. 600-2400 us over 0-180 deg, 1500 us = 90 deg  [VERIFY per servo]
@@ -164,8 +199,9 @@ bool mpuBegin() {
 }
 
 // True if the MPU-6050 is awake; re-initialises it if it was reset/asleep.
+bool imuOff = false;                     // imu_use(0): leave the MPU-6050 alone (unplugged / bus debugging)
 bool mpuReady() {
-  if (!USE_MPU) return false;
+  if (!USE_MPU || imuOff) return false;
   if (mpuOk && i2cReadReg(MPU_ADDR, 0x6B) == 0x01) return true;
   mpuOk = mpuBegin();
   return mpuOk;
@@ -683,7 +719,7 @@ unsigned long fallTiltMs = 0, fallUprightMs = 0, fallLastReadMs = 0;
 bool fallTilted = false;
 
 void fallUpdate() {
-  if (!USE_MPU || !mpuOk) return;      // mpuOk: set at boot / by mpuReady()
+  if (!USE_MPU || imuOff || !mpuOk) return;   // mpuOk: set at boot / by mpuReady()
   unsigned long now = millis();
   if (now - fallLastReadMs < FALL_READ_MS) return;    // 50 Hz is plenty
   fallLastReadMs = now;
@@ -717,6 +753,51 @@ bool pcaReady() {
   return pcaOk;
 }
 
+// Called from loop(): every 5 ms re-read one thing on the PCA9685 (MODE1/MODE2/PRE_SCALE, or one
+// of the 16 channels; a full round takes ~85 ms) and repair it if it isn't what we wrote.
+// Catches bad writes that hit the wrong register (another channel, MODE1, ALL_LED). A mismatch
+// is re-read before acting (channel: twice, mode registers: 3x), because READS glitch too.
+const unsigned long PCA_GUARD_MS = 5;
+unsigned long pcaGuardLastMs = 0;
+int pcaGuardItem = 0;                    // 0 = mode registers, 1..16 = channel item-1
+
+bool pcaModeOk() {
+  int m1 = pcaRead(0x00), m2 = pcaRead(0x01), pre = pcaRead(0xFE);
+  return m1 >= 0 && (m1 & 0x7F) == 0x20 && m2 == 0x04 && pre == 121;   // bit 7 = RESTART flag, ignore
+}
+
+bool pcaChOk(uint8_t ch) {
+  uint16_t on, off;
+  return pcaReadCh(ch, on, off) && on == pcaShadowOn[ch] && off == pcaShadowOff[ch];
+}
+
+bool pcaGuardOn = true;                  // pca_guard(0/1) turns it off/on (bus debugging)
+void pcaGuardUpdate() {
+  if (!pcaOk || !pcaGuardOn) return;
+  unsigned long now = millis();
+  if (now - pcaGuardLastMs < PCA_GUARD_MS) return;
+  pcaGuardLastMs = now;
+  int item = pcaGuardItem;
+  pcaGuardItem = (pcaGuardItem + 1) % 17;
+  if (item == 0) {
+    if (pcaModeOk() || pcaModeOk() || pcaModeOk()) return;   // 3 bad reads in a row before acting
+    // Mode / prescale wrong (e.g. asleep = all servos limp, or wrong PWM frequency): redo the
+    // init (all outputs full-off for ~1 ms), then put every channel back.
+    uint16_t on[16], off[16];
+    memcpy(on, pcaShadowOn, sizeof(on)); memcpy(off, pcaShadowOff, sizeof(off));
+    pcaBegin();
+    for (int ch = 0; ch < 16; ch++) if (on[ch] != 0 || off[ch] != 0x1000) pcaSet(ch, on[ch], off[ch]);
+    pcaGuardFixes++;
+    Monitor.println("PCA guard: mode registers were wrong, re-initialised");
+    return;
+  }
+  uint8_t ch = item - 1;
+  if (pcaChOk(ch) || pcaChOk(ch)) return;
+  pcaSet(ch, pcaShadowOn[ch], pcaShadowOff[ch]);
+  pcaGuardFixes++;
+  Monitor.println("PCA guard: ch " + String(ch) + " was wrong, rewritten");
+}
+
 String ping(int n) {
   heartbeat();
   return "pong n=" + String(n) + " t=" + String(millis());
@@ -730,6 +811,8 @@ String hwStatus() {
     if (a != MPU_ADDR && i2cProbe(a)) { s += " 0x"; s += String(a, HEX); }
   }
   s += pcaOk ? " | PCA9685 ok" : " | PCA9685 MISSING";
+  s += " | pca retries=" + String(pcaWriteRetries) + " fails=" + String(pcaWriteFails) +
+       " guard_fixes=" + String(pcaGuardFixes);
   s += !USE_MPU ? " | MPU6050 disabled" : (mpuOk ? " | MPU6050 ok" : " | MPU6050 MISSING");
   return s;
 }
@@ -774,11 +857,7 @@ String pcaFullOn(int ch) {
   if (ch < 0 || ch > 15) return "bad channel";
   sweepCh = -1;
   releaseJoint(jointForChannel(ch));
-  I2C.beginTransmission(PCA_ADDR);
-  I2C.write(0x06 + 4 * ch);
-  I2C.write(0); I2C.write(0x10);         // LEDn_ON_H bit 4 = full-on
-  I2C.write(0); I2C.write(0);            // full-off bit clear
-  I2C.endTransmission();
+  pcaSet(ch, 0x1000, 0);                 // LEDn_ON_H bit 4 = full-on, full-off bit clear
   return "ch " + String(ch) + " full on";
 }
 
@@ -898,7 +977,7 @@ String gaitGet() {
          " sway=" + String(gait.sway, 1) + " gap=" + String(gait.gap, 2) +
          " bias=" + String(gait.bias, 1) + " turn_stride=" + String(gait.turnStride, 1) +
          " turn_sway=" + String(gait.turnSway, 1) + " wave_lean=" + String(gait.waveLean, 1) +
-         " wave_fl_knee=" + String(gait.waveFlKnee, 1);
+         " wave_fl_knee=" + String(gait.waveFlKnee, 1) + " roll=" + String(gait.roll, 1);
 }
 
 // gait_set(name, value): tune without reflashing (lost on reset). Check with motion_check.
@@ -917,6 +996,7 @@ String gaitSet(String name, float v) {
   else if (name == "turn_sway") gait.turnSway = constrain(v, 0.0f, 20.0f);
   else if (name == "wave_lean") gait.waveLean = constrain(v, 0.0f, 30.0f);
   else if (name == "wave_fl_knee") gait.waveFlKnee = constrain(v, -15.0f, 15.0f);
+  else if (name == "roll") gait.roll = constrain(v, -8.0f, 8.0f);   // 12-08, walk/turn only (legs.h)
   else if (name == "reset") gait = GAIT_DEFAULT;
   else return "error: unknown parameter " + name;
   return gaitGet();
@@ -996,6 +1076,48 @@ String jointsState() {
   return s;
 }
 
+// ---------------------------------------------------------------- one thread at a time (12-08)
+// Arduino_RouterBridge 0.4.4 bug: its background thread (update() -> get_rpc(req) with no tag)
+// also picks up the provide_safe requests, so the "safe" handlers below really ran IN PARALLEL
+// with loop(). Both use the I2C bus (Wire is not thread-safe) and the joint/skill state -> interleaved
+// I2C transfers: corrupted servo writes (servos thrashing), wrong/0xFF IMU reads. Measured 12-08:
+// ~25% of Bridge-side PCA reads wrong while loop() used the bus, 0 of 3000 when the MCU alone did it.
+// Fix: loop() holds loopLock for its whole pass and every Bridge handler takes it too (Locked<fn>).
+#include "loop_lock.h"                  // LoopLock + Locked<fn>
+
+// ---------------------------------------------------------------- I2C bus debugging (12-08)
+String pcaGuard(int on) { pcaGuardOn = on != 0; return String("pca guard ") + (pcaGuardOn ? "on" : "off"); }
+String imuUse(int on) {
+  imuOff = on == 0;
+  if (imuOff) mpuOk = false;
+  return String("imu ") + (imuOff ? "off (not touched)" : (mpuReady() ? "on, ok" : "on, NOT answering"));
+}
+
+// bus_test(n, khz): n rounds of [read PRE_SCALE (expect 121) + write/read-back on PCA channel 8
+// (NO servo on it)], back to back on the MCU (nothing else touches the bus meanwhile).
+// khz > 0 runs it at that I2C clock, then goes back to 100 kHz. Channel 8 ends full-off.
+String busTest(int n, int khz) {
+  if (!pcaReady()) return "PCA9685 missing";
+  n = constrain(n, 1, 2000);
+  if (khz > 0) I2C.setClock((uint32_t)khz * 1000);
+  int rdOk = 0, rdWrong = 0, rdFail = 0, wrOk = 0, wrBad = 0, wrFail = 0;
+  unsigned long t0 = millis();
+  for (int i = 0; i < n; i++) {
+    int v = pcaRead(0xFE);
+    if (v == 121) rdOk++; else if (v < 0) rdFail++; else rdWrong++;
+    uint16_t off = 200 + (i * 37) % 300, on, roff;          // changing value each round
+    if (!pcaWriteRaw(8, 0, off)) { wrFail++; continue; }
+    if (!pcaReadCh(8, on, roff)) wrFail++;
+    else if (on == 0 && roff == off) wrOk++; else wrBad++;
+  }
+  unsigned long ms = millis() - t0;
+  pcaSet(8, 0, 0x1000);
+  if (khz > 0) I2C.setClock(100000);
+  return "n=" + String(n) + " khz=" + String(khz > 0 ? khz : 100) + " | read ok=" + String(rdOk) +
+         " wrong=" + String(rdWrong) + " fail=" + String(rdFail) + " | write+verify ok=" + String(wrOk) +
+         " mismatch=" + String(wrBad) + " fail=" + String(wrFail) + " | " + String(ms) + " ms";
+}
+
 // ---------------------------------------------------------------- setup / loop
 // rl_selftest(): runs the C policy and reference gait on the vectors from tools/export_policy.py
 // (computed by tools/rl_reference.py) and reports the largest differences + time per policy step.
@@ -1038,37 +1160,41 @@ void setup() {
   textBegin();
 
   Bridge.begin();
-  Bridge.provide_safe("ping", ping);
-  Bridge.provide_safe("hw_status", hwStatus);
-  Bridge.provide_safe("get_imu", getImu);
-  Bridge.provide_safe("servo_test", servoTest);
-  Bridge.provide_safe("servo_busy", servoBusy);
-  Bridge.provide_safe("pca_dump", pcaDump);
-  Bridge.provide_safe("pca_full_on", pcaFullOn);
-  Bridge.provide_safe("servo_hold", servoHold);
-  Bridge.provide_safe("servo_off", servoOff);
-  Bridge.provide_safe("servos_all_off", servosAllOff);
-  Bridge.provide_safe("i2c_read", i2cReadReg);
-  Bridge.provide_safe("i2c_write", i2cWriteReg);
-  Bridge.provide_safe("joints_enable", jointsEnable);
-  Bridge.provide_safe("set_joint", setJoint);
-  Bridge.provide_safe("set_slew", setSlew);
-  Bridge.provide_safe("joints_state", jointsState);
-  Bridge.provide_safe("skill", skillCmd);
-  Bridge.provide_safe("skill_state", skillState);
-  Bridge.provide_safe("run_skill", runSkill);
-  Bridge.provide_safe("halt", halt);
-  Bridge.provide_safe("get_state", getState);
-  Bridge.provide_safe("gait_get", gaitGet);
-  Bridge.provide_safe("gait_set", gaitSet);
-  Bridge.provide_safe("motion_check", motionCheck);
-  Bridge.provide_safe("rl_selftest", rlSelftest);
-  Bridge.provide_safe("rl_imu", rlImu);
+  Bridge.provide_safe("ping", Locked<ping>::call);
+  Bridge.provide_safe("hw_status", Locked<hwStatus>::call);
+  Bridge.provide_safe("get_imu", Locked<getImu>::call);
+  Bridge.provide_safe("servo_test", Locked<servoTest>::call);
+  Bridge.provide_safe("servo_busy", Locked<servoBusy>::call);
+  Bridge.provide_safe("pca_dump", Locked<pcaDump>::call);
+  Bridge.provide_safe("pca_full_on", Locked<pcaFullOn>::call);
+  Bridge.provide_safe("servo_hold", Locked<servoHold>::call);
+  Bridge.provide_safe("servo_off", Locked<servoOff>::call);
+  Bridge.provide_safe("servos_all_off", Locked<servosAllOff>::call);
+  Bridge.provide_safe("i2c_read", Locked<i2cReadReg>::call);
+  Bridge.provide_safe("i2c_write", Locked<i2cWriteReg>::call);
+  Bridge.provide_safe("joints_enable", Locked<jointsEnable>::call);
+  Bridge.provide_safe("set_joint", Locked<setJoint>::call);
+  Bridge.provide_safe("set_slew", Locked<setSlew>::call);
+  Bridge.provide_safe("joints_state", Locked<jointsState>::call);
+  Bridge.provide_safe("skill", Locked<skillCmd>::call);
+  Bridge.provide_safe("skill_state", Locked<skillState>::call);
+  Bridge.provide_safe("run_skill", Locked<runSkill>::call);
+  Bridge.provide_safe("halt", Locked<halt>::call);
+  Bridge.provide_safe("get_state", Locked<getState>::call);
+  Bridge.provide_safe("gait_get", Locked<gaitGet>::call);
+  Bridge.provide_safe("gait_set", Locked<gaitSet>::call);
+  Bridge.provide_safe("motion_check", Locked<motionCheck>::call);
+  Bridge.provide_safe("rl_selftest", Locked<rlSelftest>::call);
+  Bridge.provide_safe("rl_imu", Locked<rlImu>::call);
+  Bridge.provide_safe("pca_guard", Locked<pcaGuard>::call);
+  Bridge.provide_safe("imu_use", Locked<imuUse>::call);
+  Bridge.provide_safe("bus_test", Locked<busTest>::call);
 
   Monitor.println(hwStatus());
 }
 
 void loop() {
+  LoopLock lock;                         // Bridge handlers wait until this pass is done (see Locked)
   sweepUpdate();
   jointsUpdate();
   skillUpdate();
@@ -1076,4 +1202,5 @@ void loop() {
   textUpdate();
   heartbeatUpdate();
   fallUpdate();
+  pcaGuardUpdate();
 }

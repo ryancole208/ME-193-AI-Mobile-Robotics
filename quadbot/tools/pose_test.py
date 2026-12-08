@@ -7,7 +7,7 @@ Type a skill name and Enter: stand, sit, lie_down, bow, stretch.
     text <words>      scroll text on the LED matrix
     check walk forward 3        motion math only, NOTHING moves (limits / joint speed)
     gait              show gait parameters
-    g <name> <value>  set one: period stride lift height sway gap (or "g reset"); lost on reset
+    g <name> <value>  set one: period stride lift height sway gap bias turn_sway roll (or "g reset"); lost on reset
     j <joint> <deg>   move one joint (calibrated joint degrees, clamped), e.g. "j 1 -20"
     rltest            RL walk self-test: C policy + reference gait vs tools/rl_reference.py (nothing moves)
     rlimu [s]         print what the RL policy reads from the IMU, live for s seconds (default 10; nothing moves)

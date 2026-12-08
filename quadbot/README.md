@@ -104,7 +104,7 @@ Type `stand`, `sit`, `lie_down`, `bow`, `stretch`; `j <joint> <deg>` moves one j
 Motions (math in `sketch/gait.h`): `walk forward 2`, `walk backward 1`, `turn left 2`,
 `wave 2`, `wiggle 2`, `pushup 2`, `bounce 2`, `nod 2`, `kick 1`, `shake_paw`; `text HELLO` scrolls on the LED matrix. `check walk forward 3` runs the
 motion math WITHOUT moving (limits, joint speed). `gait` shows the gait parameters,
-`g lift 8` changes one live (period, stride, lift, height, sway, gap; `g reset`); values are
+`g lift 8` changes one live (period, stride, lift, height, sway, gap, bias, turn_sway, roll; `g reset`); values are
 lost on reset, so put good ones into `GAIT_DEFAULT` in the current `legs_prototypeN.h`.
 
 ## Tune sit / lie_down poses
@@ -156,10 +156,10 @@ login, no TLS. Broker and topics are constants in `python/config.py`.
 
 | Topic | Use |
 |---|---|
-| `ME193/q/RQD2/cmd` | natural-language request; `stop` = halt now (no LLM) |
-| `ME193/q/RQD2/status` | any message -> status JSON (no LLM) |
-| `ME193/q/RQD2` | everything the robot says |
-| `ME193/q/RQD2/mock` | mock mode only: `battery=4.2`, `upright=no`, `reset` |
+| `ME193/q/ryan/cmd` | natural-language request; `stop` = halt now (no LLM) |
+| `ME193/q/ryan/status` | any message -> status JSON (no LLM) |
+| `ME193/q/ryan` | everything the robot says |
+| `ME193/q/ryan/mock` | mock mode only: `battery=4.2`, `upright=no`, `reset` |
 
 The broker is public: anyone who knows the topic can command the robot. `stop` and
 the MCU safety limits still apply.

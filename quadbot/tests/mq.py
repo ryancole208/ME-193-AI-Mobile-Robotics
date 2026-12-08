@@ -1,4 +1,4 @@
-"""MQTT test client: publish to quadbot and print everything on ME193/q/RQD2.
+"""MQTT test client: publish to quadbot and print everything on ME193/q/ryan.
 usage: mq.py WAIT_S [suffix:payload ...]
   cmd:walk 2 steps   send, then wait up to WAIT_S for the next message
   cmd!:stop          send without waiting      sleep:5   pause 5 s
@@ -9,7 +9,7 @@ Host python has no paho; run it in the App Lab base image:
 """
 import sys, time, threading
 import paho.mqtt.client as mqtt
-OUT = "ME193/q/RQD2"
+OUT = "ME193/q/ryan"
 wait_s = float(sys.argv[1]); msgs = sys.argv[2:]
 got = threading.Event(); t0 = time.time()
 def on_msg(c, u, m):

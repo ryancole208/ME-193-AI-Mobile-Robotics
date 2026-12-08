@@ -76,11 +76,17 @@ inline float walkDuration(const GaitParams &p, int cycles) { return p.period * c
 // strideL / strideR: mm per cycle for the left / right legs (+ = body moves forward).
 //   walk forward: (+s, +s)  backward: (-s, -s)  turn right: (+s, -s)  turn left: (-s, +s)
 // swayMm: p.sway for walking, p.turnSway for turning.
-// Stride, lift and sway ramp up over the first half cycle and down over the last, so
-// the motion starts and ends exactly at homeJoints().
+// Stride and lift ramp up over the first half cycle, sway and roll over the first all-feet-down window
+// (12-08); all four ramp down over the last half cycle, so the motion starts and ends exactly
+// at homeJoints().
 inline void walkJoints(const GaitParams &p, float t, float dur, float strideL, float strideR, float swayMm, float j[8]) {
   float ramp = fminf(p.period * 0.5f, dur * 0.5f);
   float a = gSmooth(t / ramp) * gSmooth((dur - t) / ramp);   // 0 at both ends, 1 in between
+  // Sway ramps in during the first all-feet-down window (not over half a cycle like the stride),
+  // so the body is already shifted forward when RL (the first leg) lifts. Ramp-down unchanged.
+  // (12-08: with `a` the first rear step had almost no sway -> rear legs dragged.)
+  float swayRampIn = fmaxf(p.gap * p.period * 0.25f, 0.02f);
+  float aSway = gSmooth(t / swayRampIn) * gSmooth((dur - t) / ramp);
   float ph = gFrac(t / p.period);
   float sw = (1 - p.gap) / 4;                                  // swing length, fraction of a cycle
 
@@ -90,7 +96,7 @@ inline void walkJoints(const GaitParams &p, float t, float dur, float strideL, f
   float w = ph * 4 - floorf(ph * 4);
   float swayNow = (q % 2 == 1) ? swayMm : -swayMm;
   float swayPrev = -swayNow;
-  float sway = a * gLerp(swayPrev, swayNow, gSmooth(w / p.gap));
+  float sway = aSway * gLerp(swayPrev, swayNow, gSmooth(w / p.gap));
 
   float fx[4], fy[4];
   for (int leg = 0; leg < 4; leg++) {
@@ -106,7 +112,7 @@ inline void walkJoints(const GaitParams &p, float t, float dur, float strideL, f
       x = s / 2 - s * k;
     }
     fx[leg] = x + sway + p.bias;
-    fy[leg] = p.height - lift;
+    fy[leg] = p.height - lift - (legIsLeft(leg) ? 0 : aSway * p.roll);   // roll: right side lower, same envelope as sway
   }
   feetToJoints(fx, fy, j);
 }

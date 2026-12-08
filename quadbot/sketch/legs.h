@@ -34,6 +34,10 @@ struct GaitParams {
   float waveLean;   // mm, wave: how far the REAR feet move forward under the body (front feet +4)
   float waveFlKnee; // deg, wave: straighten the FL knee by this much while FR is up, so the FL
                     //      foot presses firmly on the floor (RQD2, 12-03: it bent too much)
+  float roll;       // mm, walk/turn only: RIGHT feet this much closer to the hips (right side lower),
+                    //      so the body leans right and the COM moves right (~1 mm per mm). 12-08: the
+                    //      robot stands ~1.2 deg left-side-down and slipped whenever a LEFT leg was up.
+                    //      Last member: a GAIT_DEFAULT that leaves it out gets 0 (prototype1).
 };
 
 #if LEGS == 1

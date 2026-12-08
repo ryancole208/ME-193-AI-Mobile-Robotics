@@ -32,7 +32,7 @@ check("walk low battery", '{"actions":[{"skill":"sit"},{"skill":"turn","directio
 check("sit low battery ok", '{"actions":[{"skill":"sit"}],"reply":"Resting."}', LOW, expect=[{"skill":"sit"}])
 check("send ok", '{"actions":[{"skill":"send","topic":"ME193/q/RQD2","message":"I am done"}]}', expect=[{"skill":"send","topic":"ME193/q/RQD2","message":"I am done"}])
 check("send other prefix", '{"actions":[{"skill":"send","topic":"ME193/RQ-D2/blue","message":"hi"}]}', reject="can't send")
-check("send to own cmd", '{"actions":[{"skill":"send","topic":"ME193/q/RQD2/cmd","message":"walk"}]}', reject="can't send")
+check("send to own cmd", '{"actions":[{"skill":"send","topic":"ME193/q/ryan/cmd","message":"walk"}]}', reject="can't send")
 check("send wildcard", '{"actions":[{"skill":"send","topic":"ME193/q/#","message":"x"}]}', reject="can't send")
 check("long text cut", '{"actions":[{"skill":"show_text","text":"HELLO EVERYONE IN ME193 CLASS"}]}', expect=[{"skill":"show_text","text":"HELLO EVERYONE IN ME"}])
 check("empty actions question", '{"actions":[],"reply":"I am fine."}', expect=[])

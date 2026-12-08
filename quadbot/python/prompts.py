@@ -10,7 +10,7 @@ per call (only the first call after start).
 
 import json
 
-SYSTEM_PROMPT = """You are the brain of a small four-legged robot owned by RQD2. You turn
+SYSTEM_PROMPT = """You are the brain of a small four-legged robot owned by ryan. You turn
 requests into actions using only the skills below. Interpret what the user
 means, not just their exact words: for feelings, greetings, or vague
 requests, choose movements and text that express the intent.
@@ -53,6 +53,9 @@ User: I'm feeling down, cheer me up
 
 User: greet the class, then tell RQD2 you're ready
 {"actions": [{"skill": "bow"}, {"skill": "show_text", "text": "HELLO"}, {"skill": "send", "topic": "ME193/q/RQD2", "message": "Ready!"}], "reply": "Greeted the class and told RQD2."}
+
+User: send ryan a message that you're done
+{"actions": [{"skill": "send", "topic": "ME193/q/ryan", "message": "I'm done!"}], "reply": "Told ryan I'm done."}
 
 User: pretend you're scared
 {"actions": [{"skill": "walk", "direction": "backward", "steps": 2}, {"skill": "lie_down"}, {"skill": "show_text", "text": "EEK!"}], "reply": "Backing away and hiding!"}

@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quadbot MQTT Dashboard</title>
+<!-- MQTT over WebSockets in the browser. Open this file in Chrome/Edge/Firefox (internet needed). -->
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1d2430; --muted: #667085; --line: #e2e5ea;
+    --accent: #2f6fdf; --ok: #1f9d55; --warn: #d98a00; --bad: #d64545;
+    --in: #eef4ff; --out: #f1f8f2; --sys: #f4f4f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #13161b; --card: #1b2028; --ink: #e6e9ee; --muted: #98a2b3; --line: #2c333e;
+      --accent: #6b9cff; --in: #1c2740; --out: #1b2e22; --sys: #23272f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 17px; margin: 0; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; font-size: 12px; background: var(--sys); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 16px 20px; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+  input, select, textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; }
+  textarea { resize: vertical; min-height: 38px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > * { flex: 1; }
+  .row > .shrink { flex: 0 0 auto; }
+  button { padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.stop { background: var(--bad); color: #fff; border-color: var(--bad); font-weight: 700; font-size: 16px; width: 100%; padding: 12px; letter-spacing: .08em; }
+  button.small { padding: 3px 8px; font-size: 12px; }
+  .topics { font: 12px ui-monospace, Consolas, monospace; color: var(--muted); margin-top: 8px; line-height: 1.7; }
+  .topics b { color: var(--ink); font-weight: 500; }
+  .grid-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .grid-btns button { padding: 8px 4px; font-size: 13px; }
+  .status-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+  .stat { background: var(--bg); border-radius: 8px; padding: 8px 10px; }
+  .stat .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .stat .v { font-size: 16px; font-weight: 600; word-break: break-word; }
+  .muted { color: var(--muted); font-size: 12px; }
+  #log { height: 52vh; min-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+  .msg { padding: 7px 10px; border-radius: 8px; max-width: 92%; }
+  .msg.in { background: var(--in); align-self: flex-start; }
+  .msg.out { background: var(--out); align-self: flex-end; }
+  .msg.sys { background: var(--sys); align-self: center; font-size: 12px; color: var(--muted); max-width: 100%; }
+  .msg .meta { font: 11px ui-monospace, Consolas, monospace; color: var(--muted); margin-bottom: 2px; }
+  .msg .body { white-space: pre-wrap; word-break: break-word; }
+  .msg pre { margin: 0; font: 12px ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border-radius: 99px; background: var(--sys); font: 12px ui-monospace, Consolas, monospace; }
+  .chip button { border: 0; background: transparent; padding: 0 5px; color: var(--muted); }
+  .waiting { display: none; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .waiting.on { display: flex; }
+  .spinner { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .check { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+  .check input { width: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🐕 Quadbot MQTT Dashboard</h1>
+  <span class="pill"><span class="dot" id="connDot"></span><span id="connText">Disconnected</span></span>
+  <span class="pill"><span class="dot" id="robotDot"></span><span id="robotText">Robot: unknown</span></span>
+  <span style="flex:1"></span>
+  <span class="muted" id="statsText">0 sent · 0 received</span>
+</header>
+
+<main>
+  <!-- ============ LEFT COLUMN ============ -->
+  <div class="col">
+
+    <section class="card">
+      <h2>Connection</h2>
+      <label for="brokerUrl">Broker (WebSocket URL)</label>
+      <input id="brokerUrl" value="wss://test.mosquitto.org:8081">
+      <div class="row" style="margin-top:10px">
+        <button class="primary" id="connectBtn">Connect</button>
+        <button id="disconnectBtn" disabled>Disconnect</button>
+      </div>
+      <p class="muted" style="margin:8px 0 0">The robot uses test.mosquitto.org:1883 (plain TCP). Browsers can't open raw TCP, so this page uses the same broker's secure WebSocket port, 8081. Both reach the same topics.</p>
+    </section>
+
+    <section class="card">
+      <h2>Robot topic</h2>
+      <label for="baseTopic">Base topic</label>
+      <div class="row">
+        <input id="baseTopic" value="ME193/q/ryan" spellcheck="false">
+        <button class="shrink" id="applyTopicBtn">Apply</button>
+      </div>
+      <label for="presetSelect">Saved robots</label>
+      <div class="row">
+        <select id="presetSelect"></select>
+        <button class="shrink small" id="savePresetBtn" title="Save current base topic">Save</button>
+        <button class="shrink small" id="delPresetBtn" title="Remove selected">✕</button>
+      </div>
+      <div class="topics" id="topicInfo"></div>
+    </section>
+
+    <section class="card">
+      <h2>Emergency</h2>
+      <button class="stop" id="stopBtn" disabled>■ STOP</button>
+      <p class="muted" style="margin:8px 0 0">Sends <code>stop</code> on /cmd. The robot handles it right away, without the LLM: it halts and empties the queue. Shortcut: <b>Esc</b>.</p>
+    </section>
+
+    <section class="card">
+      <h2>Quick skills</h2>
+      <div class="grid-btns" id="skillBtns"></div>
+      <label for="stepsInput">Steps / times for the moves below</label>
+      <input id="stepsInput" type="number" min="1" max="10" value="3">
+      <div class="grid-btns" style="margin-top:6px" id="moveBtns"></div>
+      <p class="muted" style="margin:8px 0 0">These send plain English that the robot's LLM turns into skills. Replies take about 20 s, or about 100 s for the first one.</p>
+    </section>
+
+  </div>
+
+  <!-- ============ RIGHT COLUMN ============ -->
+  <div class="col">
+
+    <section class="card">
+      <h2>
+        <span>Robot status</span>
+        <span class="row" style="flex:0 0 auto; gap:10px">
+          <label class="check"><input type="checkbox" id="autoStatus"> auto every
+            <select id="autoInterval" style="width:auto;padding:2px 4px">
+              <option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option><option value="60">60 s</option>
+            </select></label>
+          <button class="small" id="statusBtn" disabled>Get status</button>
+        </span>
+      </h2>
+      <div class="status-grid" id="statusGrid">
+        <div class="stat"><div class="k">state</div><div class="v" id="s_state">—</div></div>
+        <div class="stat"><div class="k">current</div><div class="v" id="s_current">—</div></div>
+        <div class="stat"><div class="k">queue</div><div class="v" id="s_queue">—</div></div>
+        <div class="stat"><div class="k">posture</div><div class="v" id="s_posture">—</div></div>
+        <div class="stat"><div class="k">upright</div><div class="v" id="s_upright">—</div></div>
+        <div class="stat"><div class="k">battery</div><div class="v" id="s_battery_v">—</div></div>
+        <div class="stat" style="grid-column: 1 / -1"><div class="k">last command</div><div class="v" id="s_last_cmd" style="font-size:14px;font-weight:500">—</div></div>
+      </div>
+      <p class="muted" style="margin:8px 0 0" id="statusAge">No status yet.</p>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>Messages</span>
+        <span class="row" style="flex:0 0 auto">
+          <select id="logFilter" style="width:auto;padding:2px 6px">
+            <option value="all">All</option><option value="robot">Robot only</option><option value="mine">Sent only</option><option value="other">Other topics</option>
+          </select>
+          <label class="check"><input type="checkbox" id="autoScroll" checked> autoscroll</label>
+          <button class="small" id="exportBtn">Export</button>
+          <button class="small" id="clearBtn">Clear</button>
+        </span>
+      </h2>
+      <div id="log"></div>
+      <div class="waiting" id="waiting"><span class="spinner"></span><span id="waitingText">Waiting for robot…</span></div>
+
+      <div class="row" style="margin-top:10px; align-items:flex-end">
+        <textarea id="cmdInput" rows="1" placeholder="Tell the robot something, e.g. 'wave hello then sit'  (Enter to send, ? for status)"></textarea>
+        <button class="primary shrink" id="sendBtn" disabled style="height:38px">Send</button>
+      </div>
+      <div class="muted" style="margin-top:4px">↑/↓ goes through command history</div>
+
+      <details>
+        <summary>Advanced: publish to any topic / extra subscriptions / mock MCU</summary>
+        <label for="rawTopic">Publish to topic</label>
+        <input id="rawTopic" placeholder="ME193/q/someone/cmd" spellcheck="false">
+        <label for="rawPayload">Payload</label>
+        <div class="row">
+          <input id="rawPayload" placeholder="hello">
+          <button class="shrink" id="rawSendBtn" disabled>Publish</button>
+        </div>
+
+        <label for="extraSub">Extra subscription (wildcards OK, e.g. <code>ME193/q/#</code> to see the whole class)</label>
+        <div class="row">
+          <input id="extraSub" placeholder="ME193/q/#" spellcheck="false">
+          <button class="shrink" id="addSubBtn" disabled>Subscribe</button>
+        </div>
+        <div class="chips" id="subChips"></div>
+
+        <label>Mock MCU (only when the robot runs with <code>MOCK_MCU = True</code>; sent to &lt;base&gt;/mock)</label>
+        <div class="row">
+          <button class="small mockBtn" data-m="battery=4.2" disabled>battery=4.2</button>
+          <button class="small mockBtn" data-m="upright=no" disabled>upright=no</button>
+          <button class="small mockBtn" data-m="upright=yes" disabled>upright=yes</button>
+          <button class="small mockBtn" data-m="reset" disabled>reset</button>
+        </div>
+      </details>
+    </section>
+
+  </div>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const LS = {
+    get: (k, d) => { try { return JSON.parse(localStorage.getItem("quadbot." + k)) ?? d; } catch { return d; } },
+    set: (k, v) => localStorage.setItem("quadbot." + k, JSON.stringify(v)),
+  };
+
+  // ---------- state ----------
+  let client = null;
+  let base = LS.get("base", "ME193/q/ryan");
+  let extraSubs = LS.get("extraSubs", []);
+  let presets = LS.get("presets", ["ME193/q/ryan", "ME193/q/RQD2"]);
+  let history = LS.get("history", []);
+  let histIdx = -1;
+  let sent = 0, received = 0;
+  let pendingSince = null;          // time the last command was sent (for reply latency)
+  let pendingStatusSince = null;
+  let lastStatusAt = null;
+  let autoTimer = null;
+  const logEntries = [];            // for export
+
+  const T = () => ({ cmd: base + "/cmd", status: base + "/status", out: base, mock: base + "/mock" });
+
+  $("brokerUrl").value = LS.get("broker", "wss://test.mosquitto.org:8081");
+  $("baseTopic").value = base;
+
+  // ---------- UI helpers ----------
+  function setConn(kind, text) {
+    $("connDot").className = "dot " + kind;
+    $("connText").textContent = text;
+    const on = kind === "ok";
+    ["sendBtn", "stopBtn", "statusBtn", "rawSendBtn", "addSubBtn"].forEach(id => $(id).disabled = !on);
+    document.querySelectorAll(".skillBtn, .mockBtn").forEach(b => b.disabled = !on);
+    $("connectBtn").disabled = !!client && kind !== "bad";
+    $("disconnectBtn").disabled = !client;
+  }
+  function setRobot(kind, text) { $("robotDot").className = "dot " + kind; $("robotText").textContent = "Robot: " + text; }
+  function updStats() { $("statsText").textContent = `${sent} sent · ${received} received`; }
+
+  function renderTopics() {
+    const t = T();
+    $("topicInfo").innerHTML =
+      `send cmd → <b>${esc(t.cmd)}</b><br>status → <b>${esc(t.status)}</b><br>listen ← <b>${esc(t.out)}</b>`;
+  }
+  function renderPresets() {
+    $("presetSelect").innerHTML = '<option value="">— pick —</option>' +
+      presets.map(p => `<option ${p === base ? "selected" : ""}>${esc(p)}</option>`).join("");
+  }
+  function renderSubs() {
+    $("subChips").innerHTML = extraSubs.map((s, i) =>
+      `<span class="chip">${esc(s)}<button data-i="${i}" title="Unsubscribe">✕</button></span>`).join("");
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+  const fmtTime = d => d.toLocaleTimeString([], { hour12: false });
+
+  function addLog(kind, topic, payload, extra = "") {
+    const now = new Date();
+    logEntries.push({ time: now.toISOString(), kind, topic, payload });
+    const el = document.createElement("div");
+    const cat = kind === "out" ? "mine" : kind === "sys" ? "sys" : (topic === base ? "robot" : "other");
+    el.className = "msg " + kind;
+    el.dataset.cat = cat;
+    let body;
+    if (kind === "sys") { body = `<div class="body">${esc(payload)}</div>`; }
+    else {
+      let pretty = null;
+      try { const j = JSON.parse(payload); if (j && typeof j === "object") pretty = JSON.stringify(j, null, 2); } catch {}
+      body = `<div class="meta">${fmtTime(now)} · ${kind === "out" ? "→" : "←"} ${esc(topic)}${extra ? " · " + esc(extra) : ""}</div>` +
+        (pretty ? `<pre>${esc(pretty)}</pre>` : `<div class="body">${esc(payload)}</div>`);
+    }
+    el.innerHTML = body;
+    applyFilterTo(el);
+    $("log").appendChild(el);
+    if ($("autoScroll").checked) $("log").scrollTop = $("log").scrollHeight;
+  }
+  function applyFilterTo(el) {
+    const f = $("logFilter").value;
+    el.style.display = (f === "all" || el.dataset.cat === f || el.dataset.cat === "sys" && f === "all") ? "" : "none";
+  }
+
+  // ---------- waiting indicator ----------
+  setInterval(() => {
+    if (pendingSince) {
+      const s = Math.round((Date.now() - pendingSince) / 1000);
+      $("waiting").classList.add("on");
+      $("waitingText").textContent = `Waiting for robot reply… ${s}s` + (s > 30 ? " (the first reply can take ~100 s)" : "");
+      if (s > 180) { pendingSince = null; $("waiting").classList.remove("on"); addLog("sys", "", "No reply after 3 min. Is the robot running and on this base topic?"); setRobot("bad", "no reply"); }
+    } else $("waiting").classList.remove("on");
+    if (lastStatusAt) {
+      const s = Math.round((Date.now() - lastStatusAt) / 1000);
+      $("statusAge").textContent = `Last status ${s}s ago (${fmtTime(new Date(lastStatusAt))}).`;
+    }
+  }, 500);
+
+  // ---------- MQTT ----------
+  function connect() {
+    if (client) return;
+    const url = $("brokerUrl").value.trim();
+    LS.set("broker", url);
+    setConn("warn", "Connecting…");
+    client = mqtt.connect(url, {
+      clientId: "quadbot-web-" + Math.random().toString(16).slice(2, 10),
+      clean: true, reconnectPeriod: 3000, connectTimeout: 10000,
+    });
+    client.on("connect", () => {
+      setConn("ok", "Connected");
+      addLog("sys", "", `Connected to ${url}`);
+      subscribeAll();
+    });
+    client.on("reconnect", () => setConn("warn", "Reconnecting…"));
+    client.on("offline", () => setConn("warn", "Offline"));
+    client.on("error", e => { setConn("bad", "Error"); addLog("sys", "", "MQTT error: " + e.message); });
+    client.on("message", onMessage);
+  }
+  function disconnect() {
+    if (!client) return;
+    stopAuto();
+    client.end(true);
+    client = null;
+    setConn("", "Disconnected");
+    addLog("sys", "", "Disconnected");
+  }
+  function subscribeAll() {
+    const topics = [base, ...extraSubs];
+    client.subscribe(topics, { qos: 1 }, err => {
+      if (err) addLog("sys", "", "Subscribe failed: " + err.message);
+      else addLog("sys", "", "Listening on " + topics.join(", "));
+    });
+  }
+  function publish(topic, text, note = "") {
+    if (!client || !client.connected) { addLog("sys", "", "Not connected"); return false; }
+    client.publish(topic, text, { qos: 1 });
+    sent++; updStats();
+    addLog("out", topic, text, note);
+    return true;
+  }
+
+  function onMessage(topic, buf) {
+    const text = new TextDecoder().decode(buf);
+    received++; updStats();
+    // The robot sends every reply on <base>; a status reply is a JSON object with "state".
+    let status = null;
+    if (topic === base) {
+      try { const j = JSON.parse(text); if (j && typeof j === "object" && "state" in j) status = j; } catch {}
+      if (status) { showStatus(status); pendingStatusSince = null; }
+      else {
+        let lat = "";
+        if (pendingSince) { lat = `reply in ${((Date.now() - pendingSince) / 1000).toFixed(1)}s`; }
+        // "Queued (...)" means the robot accepted the command but is still busy; keep waiting.
+        if (!/^Queued \(/.test(text)) pendingSince = null;
+        setRobot("ok", "online");
+        addLog("in", topic, text, lat);
+        return;
+      }
+    }
+    addLog("in", topic, text, status ? "status" : "");
+  }
+
+  function showStatus(s) {
+    lastStatusAt = Date.now();
+    const show = (k, v) => { $("s_" + k).textContent = v === null || v === undefined || v === "" ? "—" : v; };
+    show("state", s.state);
+    show("current", s.current);
+    show("queue", s.queue);
+    show("posture", s.posture);
+    show("upright", s.upright === undefined ? null : (s.upright ? "yes" : "NO"));
+    show("battery_v", s.battery_v === null ? "n/a" : s.battery_v + " V");
+    show("last_cmd", s.last_cmd);
+    const stateColor = { idle: "var(--ok)", thinking: "var(--accent)", executing: "var(--accent)", fallen: "var(--bad)", low_battery: "var(--warn)" };
+    $("s_state").style.color = stateColor[s.state] || "";
+    $("s_upright").style.color = s.upright === false ? "var(--bad)" : "";
+    const k = s.state === "fallen" ? "bad" : s.state === "low_battery" ? "warn" : "ok";
+    setRobot(k, s.state || "online");
+  }
+
+  // ---------- actions ----------
+  function sendCommand(text) {
+    text = text.trim();
+    if (!text) return;
+    if (text === "?") return requestStatus();
+    if (publish(T().cmd, text)) {
+      if (text.toLowerCase() !== "stop") pendingSince = Date.now();
+      history = [text, ...history.filter(h => h !== text)].slice(0, 50);
+      LS.set("history", history);
+      histIdx = -1;
+    }
+  }
+  function requestStatus() {
+    if (publish(T().status, "?")) pendingStatusSince = Date.now();
+  }
+  function stopRobot() {
+    if (publish(T().cmd, "stop", "EMERGENCY")) pendingSince = null;
+  }
+  function applyBase(newBase) {
+    newBase = newBase.trim().replace(/\/+$/, "");
+    if (!newBase || newBase === base) { $("baseTopic").value = base; return; }
+    if (client && client.connected) client.unsubscribe(base);
+    base = newBase;
+    LS.set("base", base);
+    $("baseTopic").value = base;
+    renderTopics(); renderPresets();
+    pendingSince = null; lastStatusAt = null;
+    $("statusAge").textContent = "No status yet.";
+    ["state", "current", "queue", "posture", "upright", "battery_v", "last_cmd"].forEach(k => { $("s_" + k).textContent = "—"; $("s_" + k).style.color = ""; });
+    setRobot("", "unknown");
+    addLog("sys", "", "Base topic is now " + base);
+    if (client && client.connected) client.subscribe(base, { qos: 1 });
+  }
+  function startAuto() {
+    stopAuto();
+    const sec = +$("autoInterval").value;
+    autoTimer = setInterval(() => { if (client && client.connected) requestStatus(); }, sec * 1000);
+    requestStatus();
+  }
+  function stopAuto() { if (autoTimer) clearInterval(autoTimer); autoTimer = null; }
+
+  // ---------- skill buttons (natural-language phrases the LLM understands) ----------
+  const SIMPLE = [
+    ["Stand", "stand up"], ["Sit", "sit down"], ["Lie down", "lie down"],
+    ["Bow", "bow"], ["Stretch", "stretch"], ["Shake paw", "shake paw"],
+    ["Wave", "wave"], ["Wiggle", "wiggle"], ["Nod", "nod yes"],
+  ];
+  const COUNTED = [
+    ["⬆ Forward", n => `walk forward ${n} steps`], ["⬇ Backward", n => `walk backward ${n} steps`],
+    ["↺ Turn left", n => `turn left ${n} steps`], ["↻ Turn right", n => `turn right ${n} steps`],
+    ["Push-ups", n => `do ${Math.min(n, 3)} pushups`], ["Bounce", n => `bounce ${Math.min(n, 3)} times`],
+    ["Kick", n => `kick ${Math.min(n, 3)} times`], ["Show text…", null], ["Status ?", "?"],
+  ];
+  $("skillBtns").innerHTML = SIMPLE.map(([l], i) => `<button class="skillBtn" data-s="${i}" disabled>${l}</button>`).join("");
+  $("moveBtns").innerHTML = COUNTED.map(([l], i) => `<button class="skillBtn" data-c="${i}" disabled>${l}</button>`).join("");
+  $("skillBtns").onclick = e => { const b = e.target.closest("button"); if (b) sendCommand(SIMPLE[+b.dataset.s][1]); };
+  $("moveBtns").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    const [label, f] = COUNTED[+b.dataset.c];
+    const n = Math.max(1, Math.min(10, parseInt($("stepsInput").value) || 1));
+    if (f === "?") return requestStatus();
+    if (f === null) { const t = prompt("Text for the LED matrix (max 20 chars):", "HELLO"); if (t) sendCommand(`show the text "${t.slice(0, 20)}"`); return; }
+    sendCommand(f(n));
+  };
+
+  // ---------- wiring ----------
+  $("connectBtn").onclick = connect;
+  $("disconnectBtn").onclick = disconnect;
+  $("stopBtn").onclick = stopRobot;
+  $("statusBtn").onclick = requestStatus;
+  $("sendBtn").onclick = () => { sendCommand($("cmdInput").value); $("cmdInput").value = ""; };
+  $("cmdInput").addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("sendBtn").click(); }
+    else if (e.key === "ArrowUp" && history.length) { e.preventDefault(); histIdx = Math.min(histIdx + 1, history.length - 1); $("cmdInput").value = history[histIdx]; }
+    else if (e.key === "ArrowDown") { e.preventDefault(); histIdx = Math.max(histIdx - 1, -1); $("cmdInput").value = histIdx < 0 ? "" : history[histIdx]; }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && client && client.connected) stopRobot(); });
+
+  $("applyTopicBtn").onclick = () => applyBase($("baseTopic").value);
+  $("baseTopic").addEventListener("keydown", e => { if (e.key === "Enter") applyBase($("baseTopic").value); });
+  $("presetSelect").onchange = e => { if (e.target.value) applyBase(e.target.value); };
+  $("savePresetBtn").onclick = () => { if (!presets.includes(base)) { presets.push(base); LS.set("presets", presets); renderPresets(); } };
+  $("delPresetBtn").onclick = () => {
+    const v = $("presetSelect").value; if (!v) return;
+    presets = presets.filter(p => p !== v); LS.set("presets", presets); renderPresets();
+  };
+
+  $("rawSendBtn").onclick = () => { const t = $("rawTopic").value.trim(); if (t) publish(t, $("rawPayload").value); };
+  $("addSubBtn").onclick = () => {
+    const t = $("extraSub").value.trim(); if (!t || extraSubs.includes(t)) return;
+    extraSubs.push(t); LS.set("extraSubs", extraSubs); renderSubs();
+    client.subscribe(t, { qos: 1 }, err => addLog("sys", "", err ? "Subscribe failed: " + err.message : "Subscribed to " + t));
+    $("extraSub").value = "";
+  };
+  $("subChips").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    const t = extraSubs[+b.dataset.i];
+    extraSubs.splice(+b.dataset.i, 1); LS.set("extraSubs", extraSubs); renderSubs();
+    if (client && client.connected && t !== base) client.unsubscribe(t);
+    addLog("sys", "", "Unsubscribed from " + t);
+  };
+  document.querySelectorAll(".mockBtn").forEach(b => b.onclick = () => publish(T().mock, b.dataset.m));
+
+  $("autoStatus").onchange = e => e.target.checked ? startAuto() : stopAuto();
+  $("autoInterval").onchange = () => { if ($("autoStatus").checked) startAuto(); };
+
+  $("logFilter").onchange = () => document.querySelectorAll("#log .msg").forEach(applyFilterTo);
+  $("clearBtn").onclick = () => { $("log").innerHTML = ""; logEntries.length = 0; };
+  $("exportBtn").onclick = () => {
+    const blob = new Blob([JSON.stringify(logEntries, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `quadbot-log-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.json`;
+    a.click(); URL.revokeObjectURL(a.href);
+  };
+
+  // ---------- init ----------
+  renderTopics(); renderPresets(); renderSubs(); setConn("", "Disconnected");
+  if (typeof mqtt === "undefined") addLog("sys", "", "Couldn't load mqtt.js from unpkg.com. Check your internet connection.");
+  else connect();
+})();
+</script>
+</body>
+</html>

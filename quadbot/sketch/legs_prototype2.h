@@ -72,8 +72,19 @@ const Pose P_REACH   = { 39, -64, -14,  30};   // ...then front feet slide forwa
 // v1 (12-07): {3.6, 24, 9, 110, ...} - rear-left knee sagged (see top). v2: height 116 = stand,
 // lift 7, period 4.2 s (~5.7 mm/s). Lower = more knee torque; above 116 the walk needs
 // > 180 deg/s at the knees (motion_check). Lift 8 also fits at period 4.8.
-//                                period stride lift height sway gap   bias turnStride turnSway waveLean waveFlKnee
-const GaitParams GAIT_DEFAULT = {4.2f, 24.0f, 7.0f, 116.0f, 6.0f, 0.30f, 6.0f, 16.0f, 7.0f, 18.0f, 5.0f};
+// v3 (12-08): rear legs dragged - bias +6 (prototype1 front-heavy fix) cancelled the forward sway
+// before each rear step. bias 6 -> 0, sway 6 -> 10, turnSway 7 -> 10. v2 was
+//   {4.2f, 24.0f, 7.0f, 116.0f, 6.0f, 0.30f, 6.0f, 16.0f, 7.0f, 18.0f, 5.0f}.
+// Support-triangle margin (COM at the hip midpoint), first / steady rear step: -2.7 / 0.7 mm -> 5.7 / 6.4 mm
+// (with gait.h's faster sway ramp-in). bias is in homeJoints() too: all motions now start with feet under the hips.
+// v4 (12-08, tuned live on the robot by RQD2, walks without slipping): v3 balanced fore/aft but the rear
+// feet scraped and the robot rolled toward a lifted LEFT leg (FR, then RR, unloaded and slid). It stands
+// ~1.2 deg left side down (imu_watch, both directions on the floor). period 4.2 -> 5.0, lift 7 -> 9,
+// sway 10 -> 13, bias 0 -> -1, new roll 2 (right feet 2 mm higher during walk/turn: body leans right).
+// v3 was {4.2f, 24.0f, 7.0f, 116.0f, 10.0f, 0.30f, 0.0f, 16.0f, 10.0f, 18.0f, 5.0f} (roll 0).
+// Port: steady margins FL/FR/RL/RR 4.6/5.0/5.7/6.1 mm (COM 2.4 mm left assumed); MCU motion_check peak 172 deg/s.
+//                                period stride lift height sway gap   bias turnStride turnSway waveLean waveFlKnee roll
+const GaitParams GAIT_DEFAULT = {5.0f, 24.0f, 9.0f, 116.0f, 13.0f, 0.30f, -1.0f, 16.0f, 10.0f, 18.0f, 5.0f, 2.0f};
 const float GAIT_HEIGHT_MIN = 106.0f, GAIT_HEIGHT_MAX = 116.0f;   // gait_set height range (mm)
 
 // ---- motion constants (what they do: see gait.h) ----

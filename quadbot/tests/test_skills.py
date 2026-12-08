@@ -49,4 +49,8 @@ check("truncated mid-array", '{"actions": [{"skill": "bow"}, {"skill": "wig', re
 
 check("wait times alias", '{"actions":[{"skill":"sit","times":1},{"skill":"wait","times":5}]}', expect=[{"skill":"sit"},{"skill":"wait","seconds":5}])
 check("wait 9 still rejected", '{"actions":[{"skill":"wait","times":9}]}', reject="rephrase")
+check("new motions", '{"actions":[{"skill":"pushup","times":2},{"skill":"bounce","times":3},{"skill":"nod","times":1},{"skill":"kick","times":1},{"skill":"shake_paw"}]}',
+      expect=[{"skill":"pushup","times":2},{"skill":"bounce","times":3},{"skill":"nod","times":1},{"skill":"kick","times":1},{"skill":"shake_paw"}])
+check("pushup times 4 rejected", '{"actions":[{"skill":"pushup","times":4}]}', reject="rephrase")
+check("shake_paw extra arg dropped", '{"actions":[{"skill":"shake_paw","times":2}]}', expect=[{"skill":"shake_paw"}])
 print("FAILURES:", fails)

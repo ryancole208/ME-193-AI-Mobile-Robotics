@@ -4,7 +4,7 @@ Run:  python quadbot_mqtt.py
 Then type commands at the prompt:
     wave hello            -> sent to ME193/q/RQD2/cmd
     ?                     -> sent to ME193/q/RQD2/status (asks for a status reply)
-    stop                  -> halts the robot at once
+    stop               say   -> halts the robot at once
     quit                  -> exit this program (Ctrl+C also works)
 Everything the robot says (on ME193/q/RQD2) is printed as it arrives.
 """

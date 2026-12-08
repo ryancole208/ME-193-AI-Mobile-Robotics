@@ -1,10 +1,11 @@
-// gait.h - procedural motions (walk, turn, wave, wiggle) as PURE functions:
+// gait.h - procedural motions (walk, turn, wave, wiggle, shake_paw, pushup, bounce, nod,
+// kick) as PURE functions:
 //   time in -> 8 joint targets (calibrated joint degrees) out. No hardware calls, so this
-//   file also compiles on the Linux side for tests (tests/gait_check.cpp).
+//   file has no Arduino dependencies.
 //
 // Conventions (same as CAL[] and the poses in sketch.ino):
-//   joint order   = PCA channel: 0 FL hip, 1 FL knee, 2 FR hip, 3 FR knee,
-//                                4 RL hip, 5 RL knee, 6 RR hip, 7 RR knee
+//   joint order   = joint index: 0 FL hip, 1 FL knee, 2 FR hip, 3 FR knee,
+//                                4 RL hip, 5 RL knee, 6 RR hip, 7 RR knee (PCA channel: JOINT_CH)
 //   joint degrees : + = toward the FRONT; hip 0 = upper leg straight down,
 //                   knee 0 = lower leg in line with the upper leg.
 //   front knees bend with the knee joint pointing forward  (knee < 0)
@@ -21,46 +22,13 @@
 // targets per GAIT_HZ tick", so keep that seam when swapping it.
 #pragma once
 #include <math.h>
+#include "legs.h"          // leg prototype: lengths, GAIT_DEFAULT, motion constants
 
-// ---- geometry (RQD2, 12-03) ----
-const float L_UPPER = 42.0f;   // mm, hip axis -> knee axis
-const float L_LOWER = 40.0f;   // mm, knee axis -> foot tip   (max reach 82 mm)
+// Leg lengths L_UPPER / L_LOWER, GAIT_DEFAULT and every motion constant below (WAVE_*, PAW_*,
+// WIGGLE_*, PUSH_*, BOUNCE_*, NOD_*, KICK_*) come from the selected legs_prototypeN.h (legs.h).
 
 const float GAIT_HZ = 50.0f;   // motion targets are recomputed this often (= servo PWM rate)
 
-struct GaitParams {
-  float period;   // s, one full gait cycle (every leg steps once) = one "step" for walk/turn
-  float stride;   // mm, how far a foot travels per cycle
-  float lift;     // mm, foot lift during swing
-  float height;   // mm, hip height while walking (home pose of every motion)
-  float sway;     // mm, fore/aft body shift before each leg lifts
-  float gap;      // 0..1, part of each quarter cycle with all 4 feet down (sway happens here)
-  float bias;     // mm, constant fore/aft offset of every foot (+ = feet forward = body/COM BACK).
-                  //     The robot is front heavy (RQD2, 12-03), so a + bias moves the COM back
-                  //     over the support feet. Part of the home pose, so all motions use it.
-  float turnStride; // mm per cycle for each side when turning (skid steer; smaller than walking)
-  float turnSway;   // mm, sway while turning (skid-steered feet make the support triangle smaller)
-  float waveLean;   // mm, wave: how far the REAR feet move forward under the body (front feet +4)
-  float waveFlKnee; // deg, wave: straighten the FL knee by this much while FR is up, so the FL
-                    //      foot presses firmly on the floor (RQD2, 12-03: it bent too much)
-};
-// Defaults (42/40 mm links): P_STAND (hip 15 / knee -30) is ~79 mm high.
-// Limits that bind: front knee min -65 -> foot no closer than ~69 mm to the hip (caps
-// lift); leg straight at 82 mm (caps stride/2 + sway + bias at this height: ~30 mm at 76).
-// motion_check (Bridge) verifies every motion stays inside CAL limits and under 180 deg/s.
-// Knee speed is the other limit: near-straight legs need a big knee bend for a small
-// lift, so the swing must be long enough to stay under the 180 deg/s slew cap.
-// 12-03: period 2.4 / gap 0.3 / lift 8 / height 78 asked the knees for ~340 deg/s;
-// these values peak at ~155 deg/s (motion_check). ~8 mm/s forward.
-// 12-03 robot test: walk OK (slips - feet being redesigned), turn FELL (front heavy):
-// added bias 4, turnStride 16 (was the walk stride 24), turnSway 10 (was 6) - untested.
-// The bigger turn sway needs a longer all-feet-down window: period 3.0 -> 3.6, gap 0.15 -> 0.3
-// (turn was ~273 deg/s, now ~150). ~6.7 mm/s forward.
-//                                period stride lift height sway gap   bias turnStride turnSway
-// Test 2 (12-03): turn worked but rocked a lot (fore/aft) -> turn_sway 10 -> 7, bias 4 -> 6.
-// Test 3 (12-03): wave + turn work; FL foot lifted during the wave -> waveFlKnee 5.
-//                                period stride lift height sway gap   bias turnStride turnSway waveLean waveFlKnee
-const GaitParams GAIT_DEFAULT = {3.6f, 24.0f, 6.0f, 76.0f, 6.0f, 0.30f, 6.0f, 16.0f, 7.0f, 18.0f, 5.0f};
 
 // ---------------------------------------------------------------- helpers
 inline float gClamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -150,16 +118,13 @@ inline void walkJoints(const GaitParams &p, float t, float dur, float strideL, f
 // four feet down, slide them FORWARD under the body (front waveLean+4, rear waveLean) and
 // crouch the rear: the body moves back and tilts back, the line moves ahead of the COM.
 // Then raise FR (hip to its max), wave the lower leg, put it down, back to home.
-const float WAVE_FRONT_Y = 72.0f, WAVE_REAR_Y = 64.0f;   // mm hip height front / rear (rear knee max 75)
-const float WAVE_BASE_S = 1.2f, WAVE_LIFT_S = 0.6f, WAVE_ONE_S = 1.1f;
-const float WAVE_HIP = 50.0f;                  // FR hip while raised (= CAL max of the front hip)
-const float WAVE_KNEE_A = -45.0f, WAVE_KNEE_B = 10.0f;   // lower leg swings between these
 
 inline float waveDuration(int times) { return 2 * WAVE_BASE_S + 2 * WAVE_LIFT_S + times * WAVE_ONE_S; }
 
-inline void waveJoints(const GaitParams &p, float t, int times, float j[8]) {
-  float dur = waveDuration(times);
-  float home[8], base[8];
+// Lean-back base shared by wave and shake_paw: home -> base over WAVE_BASE_S, back to home
+// over the last WAVE_BASE_S of `dur`. Also returns `base` (the FR joints are lifted from it).
+inline void waveBaseJoints(const GaitParams &p, float t, float dur, float j[8], float base[8]) {
+  float home[8];
   homeJoints(p, home);
   float fx[4] = {p.waveLean + 4, p.waveLean + 4, p.waveLean, p.waveLean};
   float fy[4] = {WAVE_FRONT_Y, WAVE_FRONT_Y, WAVE_REAR_Y, WAVE_REAR_Y};
@@ -167,6 +132,12 @@ inline void waveJoints(const GaitParams &p, float t, int times, float j[8]) {
   float lean = gSmooth(t / WAVE_BASE_S) * gSmooth((dur - t) / WAVE_BASE_S);   // home -> base -> home
   base[1] += p.waveFlKnee;                     // FL knee: straighter (front knee is negative)
   for (int i = 0; i < 8; i++) j[i] = gLerp(home[i], base[i], lean);
+}
+
+inline void waveJoints(const GaitParams &p, float t, int times, float j[8]) {
+  float dur = waveDuration(times);
+  float base[8];
+  waveBaseJoints(p, t, dur, j, base);
 
   float t0 = WAVE_BASE_S;                      // lift starts
   float t1 = t0 + WAVE_LIFT_S;                 // waving starts
@@ -179,16 +150,38 @@ inline void waveJoints(const GaitParams &p, float t, int times, float j[8]) {
     knee = gLerp(WAVE_KNEE_A, WAVE_KNEE_B, 0.5f - 0.5f * cosf(2 * (float)M_PI * k));
   }
   float up = t < t1 ? gSmooth((t - t0) / WAVE_LIFT_S) : (t > t2 ? 1 - gSmooth((t - t2) / WAVE_LIFT_S) : 1);
-  j[2] = gLerp(base[2], WAVE_HIP, up);         // ch 2/3 = FR hip/knee
+  j[2] = gLerp(base[2], WAVE_HIP, up);         // joints 2/3 = FR hip/knee
   j[3] = gLerp(base[3], knee, up);
+}
+
+// ---------------------------------------------------------------- shake_paw (12-05)
+// Same lean-back base as wave, then FR is held out FORWARD with a nearly straight leg
+// (hip 50 = CAL max, knee -5: paw ~60 mm ahead, ~17 mm up) and the hip shakes 50 <-> 38
+// three times like a handshake. Wave lifts the same leg from the same base, so balance is
+// the tested case. No count argument.
+
+inline float pawDuration() { return 2 * WAVE_BASE_S + 2 * WAVE_LIFT_S + PAW_SHAKES * PAW_ONE_S; }
+
+inline void pawJoints(const GaitParams &p, float t, float j[8]) {
+  float dur = pawDuration();
+  float base[8];
+  waveBaseJoints(p, t, dur, j, base);
+  float t0 = WAVE_BASE_S, t1 = t0 + WAVE_LIFT_S, t2 = t1 + PAW_SHAKES * PAW_ONE_S, t3 = t2 + WAVE_LIFT_S;
+  if (t <= t0 || t >= t3) return;
+  float hip = PAW_HIP_A;
+  if (t > t1 && t < t2) {                      // shaking: A -> B -> A
+    float k = gFrac((t - t1) / PAW_ONE_S);
+    hip = gLerp(PAW_HIP_A, PAW_HIP_B, 0.5f - 0.5f * cosf(2 * (float)M_PI * k));
+  }
+  float up = t < t1 ? gSmooth((t - t0) / WAVE_LIFT_S) : (t > t2 ? 1 - gSmooth((t - t2) / WAVE_LIFT_S) : 1);
+  j[2] = gLerp(base[2], hip, up);              // joints 2/3 = FR hip/knee
+  j[3] = gLerp(base[3], PAW_KNEE, up);
 }
 
 // ---------------------------------------------------------------- wiggle
 // Body shake: left side down / right side up and back (roll), with a little fore/aft
 // twist (left feet forward, right feet back). The body first lowers a bit so the
 // "up" side has room before the legs are straight.
-const float WIGGLE_IN_S = 0.4f, WIGGLE_ONE_S = 0.8f;
-const float WIGGLE_DROP_MM = 2.0f, WIGGLE_DZ_MM = 4.0f, WIGGLE_DX_MM = 8.0f;   // low side >= ~70 mm (front knee -65)
 
 inline float wiggleDuration(int times) { return 2 * WIGGLE_IN_S + times * WIGGLE_ONE_S; }
 
@@ -203,4 +196,89 @@ inline void wiggleJoints(const GaitParams &p, float t, int times, float j[8]) {
     fy[leg] = p.height - env * WIGGLE_DROP_MM + side * WIGGLE_DZ_MM * s;
   }
   feetToJoints(fx, fy, j);
+}
+
+// ---------------------------------------------------------------- pushup / bounce / nod (12-05)
+// All four feet stay down under the hips (+ bias); only foot heights change, so these never
+// need a balance shift. Lowest height ~70 mm: the front knee min (-65) keeps a foot >= ~69 mm
+// from its hip. Widening that limit would make all three deeper.
+
+// pushup: front body down (front feet 76 -> 70 mm), rear up a little (-> 79 mm) so the body
+// tilts nose-down, hold, back up, short pause. Slower and deeper than nod.
+const float PUSH_ONE_S = PUSH_DOWN_S + PUSH_HOLD_S + PUSH_UP_S + PUSH_PAUSE_S;
+
+inline float pushupDuration(int times) { return times * PUSH_ONE_S; }
+
+inline void pushupJoints(const GaitParams &p, float t, int times, float j[8]) {
+  float k = fminf(t, pushupDuration(times) - 0.001f);
+  k = k - PUSH_ONE_S * floorf(k / PUSH_ONE_S);             // time inside this pushup
+  float s = 0;                                              // 0 = home, 1 = down
+  if (k < PUSH_DOWN_S) s = gSmooth(k / PUSH_DOWN_S);
+  else if (k < PUSH_DOWN_S + PUSH_HOLD_S) s = 1;
+  else if (k < PUSH_DOWN_S + PUSH_HOLD_S + PUSH_UP_S) s = 1 - gSmooth((k - PUSH_DOWN_S - PUSH_HOLD_S) / PUSH_UP_S);
+  if (t >= pushupDuration(times)) s = 0;
+  float fx[4] = {p.bias, p.bias, p.bias, p.bias};
+  float fy[4] = {gLerp(p.height, PUSH_FRONT_Y, s), gLerp(p.height, PUSH_FRONT_Y, s),
+                 gLerp(p.height, PUSH_REAR_Y, s),  gLerp(p.height, PUSH_REAR_Y, s)};
+  feetToJoints(fx, fy, j);
+}
+
+// bounce: whole body dips (all feet 76 -> 70 mm) and comes back up, once per BOUNCE_ONE_S.
+
+inline float bounceDuration(int times) { return times * BOUNCE_ONE_S; }
+
+inline void bounceJoints(const GaitParams &p, float t, int times, float j[8]) {
+  float dur = bounceDuration(times);
+  float s = t >= dur ? 0 : 0.5f - 0.5f * cosf(2 * (float)M_PI * t / BOUNCE_ONE_S);   // 0 -> 1 -> 0
+  float y = gLerp(p.height, BOUNCE_LOW_Y, s);
+  float fx[4] = {p.bias, p.bias, p.bias, p.bias}, fy[4] = {y, y, y, y};
+  feetToJoints(fx, fy, j);
+}
+
+// nod: "yes" - body pitches nose down then nose up around home (front +-NOD_FRONT_MM,
+// rear opposite +-NOD_REAR_MM), smooth start/end envelope.
+
+inline float nodDuration(int times) { return times * NOD_ONE_S; }
+
+inline void nodJoints(const GaitParams &p, float t, int times, float j[8]) {
+  float dur = nodDuration(times);
+  float env = gSmooth(t / NOD_EDGE_S) * gSmooth((dur - t) / NOD_EDGE_S);
+  float s = t >= dur ? 0 : env * sinf(2 * (float)M_PI * t / NOD_ONE_S);   // + = nose down
+  float fx[4] = {p.bias, p.bias, p.bias, p.bias};
+  float fy[4] = {p.height - NOD_FRONT_MM * s, p.height - NOD_FRONT_MM * s,
+                 p.height + NOD_REAR_MM * s,  p.height + NOD_REAR_MM * s};
+  feetToJoints(fx, fy, j);
+}
+
+// ---------------------------------------------------------------- kick (12-05)
+// Like a dog kicking dirt back with the rear-RIGHT leg. With RR up the robot stands on
+// FL + FR + RL; the centre of mass must be in FRONT of the FR -> RL diagonal (which runs
+// through the middle of the body), so first all four feet slide back KICK_SHIFT_MM (= body
+// forward, like the walk's sway before a rear leg lifts, only bigger). Then RR tucks up
+// under the body, kicks out backward (hip toward its min, knee nearly straight) and tucks
+// again, `times` times; then it goes down and the body shifts back to home.
+
+inline float kickDuration(int times) { return 2 * KICK_BASE_S + 2 * KICK_LIFT_S + times * KICK_ONE_S; }
+
+inline void kickJoints(const GaitParams &p, float t, int times, float j[8]) {
+  float dur = kickDuration(times);
+  float home[8], base[8];
+  homeJoints(p, home);
+  float x = p.bias - KICK_SHIFT_MM;
+  float fx[4] = {x, x, x, x}, fy[4] = {p.height, p.height, p.height, p.height};
+  feetToJoints(fx, fy, base);
+  float shift = gSmooth(t / KICK_BASE_S) * gSmooth((dur - t) / KICK_BASE_S);
+  for (int i = 0; i < 8; i++) j[i] = gLerp(home[i], base[i], shift);
+
+  float t0 = KICK_BASE_S, t1 = t0 + KICK_LIFT_S, t2 = t1 + times * KICK_ONE_S, t3 = t2 + KICK_LIFT_S;
+  if (t <= t0 || t >= t3) return;
+  float hip = KICK_TUCK_HIP, knee = KICK_TUCK_KNEE;
+  if (t > t1 && t < t2) {                      // kicking: tuck -> out -> tuck
+    float k = 0.5f - 0.5f * cosf(2 * (float)M_PI * gFrac((t - t1) / KICK_ONE_S));
+    hip = gLerp(KICK_TUCK_HIP, KICK_OUT_HIP, k);
+    knee = gLerp(KICK_TUCK_KNEE, KICK_OUT_KNEE, k);
+  }
+  float up = t < t1 ? gSmooth((t - t0) / KICK_LIFT_S) : (t > t2 ? 1 - gSmooth((t - t2) / KICK_LIFT_S) : 1);
+  j[6] = gLerp(base[6], hip, up);              // joints 6/7 = RR hip/knee
+  j[7] = gLerp(base[7], knee, up);
 }

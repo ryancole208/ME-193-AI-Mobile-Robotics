@@ -26,6 +26,11 @@ SKILLS = {
     "turn": {"direction": ("choice", ["left", "right"]), "steps": ("int", 1, 10)},
     "wave": {"times": ("int", 1, 3)},
     "wiggle": {"times": ("int", 1, 3)},
+    "pushup": {"times": ("int", 1, 3)},       # 12-05: front down/up (sketch/gait.h)
+    "bounce": {"times": ("int", 1, 3)},       # whole body dips and comes back up
+    "nod": {"times": ("int", 1, 3)},          # "yes": nose down / up
+    "kick": {"times": ("int", 1, 3)},         # rear-right leg kicks backward
+    "shake_paw": {},                          # front-right paw held out, handshake
     "wait": {"seconds": ("int", 1, 5)},
     "show_text": {"text": ("text", 20)},
     "send": {"topic": ("topic",), "message": ("text", 100)},
@@ -190,7 +195,7 @@ def describe(a):
     s = a["skill"]
     if s in ("walk", "turn"):
         return f"{s} {a['direction']} {a['steps']} step{'s' if a['steps'] != 1 else ''}"
-    if s in ("wave", "wiggle"):
+    if s in ("wave", "wiggle", "pushup", "bounce", "nod", "kick"):
         return f"{s} x{a['times']}"
     if s == "wait":
         return f"wait {a['seconds']}s"

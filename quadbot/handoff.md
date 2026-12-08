@@ -1,7 +1,7 @@
 # handoff.md — LLM-Controlled Quadruped on Arduino UNO Q
 
 **Owner:** RQD2 (ME193)
-**Last updated:** 2026-12-03 — Session 4 (gait + LED text on the robot, joint offsets, end-to-end MQTT). Start at section 8.
+**Last updated:** 2026-12-07 — Session 9 (corrupt IMU reads found + guarded, flashed; RQD2: lower leg 53.134 mm is correct, sim's 67.8 is wrong). Before that: Session 7 (servos re-plugged to new PCA channels, map confirmed on the robot; new legs 67.2/53.134 mm → prototype2 numbers, prototype1 saved and selectable with `LEGS`). Before that, Session 6 (12-05): faces removed, 01a1c1b restored, 5 motion skills added back. Start at section 8.
 **Deadline:** 1 week from project start
 
 ---
@@ -21,7 +21,7 @@
    - Section 11 (Known issues / unverified items)
    - Section 12 (Session log): add one entry
 8. Items marked **[VERIFY]** are assumptions not yet confirmed on real hardware. Confirm or correct them, then remove the tag.
-9. **Do NOT change the LLM side** (the model, `python/prompts.py`, the validator in `python/skills.py`, LLM settings in `python/config.py`) **until RQD2 explicitly asks to improve the model.** RQD2 (12-03): "I currently like the model where it is at." Suggested improvements are written down in section 11 ("LLM improvement suggestions") — offer them only if asked.
+9. **Do NOT change the LLM side** (the model, `python/prompts.py`, the validator in `python/skills.py`, LLM settings in `python/config.py`) **until RQD2 explicitly asks to improve the model.** RQD2 (12-03): "I currently like the model where it is at." (12-05: the 12-04/05 faces prompt changes broke the behaviour RQD2 liked and were reverted — see the decision log.) **Prompt examples: never remove or rewrite existing examples; adding new examples is always allowed** (RQD2, 12-05).
 10. Do NOT use code from RQD2's `silly-walk-sim` app (a separate project). RQD2's RL walking sim (MJLab) is also his own separate work.
 
 ---
@@ -48,6 +48,7 @@ Grading emphasizes risk taken. MuJoCo simulation is a **stretch goal only** if t
 | Servo power | 4 × AAA NiMH (4.8 V nominal, ~5.4 V fresh) in a switched holder, direct to PCA9685 V+. No converter. |
 | UNO Q power | Separate USB power bank via USB-C |
 | Frame | 3D printed, designed by RQD2 (not started as of Session 0) |
+| Legs | **prototype2 (12-07): upper 67.2 mm, lower 53.134 mm** (hip→knee, knee→foot). prototype1 (12-03..12-05): 42 / 40 mm. Numbers per prototype in `sketch/legs_prototypeN.h`, picked by `#define LEGS` in `sketch.ino` |
 
 ### Wiring
 
@@ -60,16 +61,20 @@ Grading emphasizes risk taken. MuJoCo simulation is a **stretch goal only** if t
 
 ### Servo channel map (PCA9685)
 
-| Channel | Joint |
-|---|---|
-| 0 | Front-left hip |
-| 1 | Front-left knee |
-| 2 | Front-right hip |
-| 3 | Front-right knee |
-| 4 | Rear-left hip |
-| 5 | Rear-left knee |
-| 6 | Rear-right hip |
-| 7 | Rear-right knee |
+**Re-plugged 12-07 (RQD2).** The joint index (0–7) is what `CAL[]`, poses, `gait.h`, `set_joint` and the tools' arguments use; it no longer equals the PCA channel. The map is `JOINT_CH[]` in `sketch/sketch.ino` and `CHANNEL` in `tools/mount_servos.py` / `tools/calibrate.py`. Keep all three in sync.
+
+| Joint | Joint name | PCA channel |
+|---|---|---|
+| 0 | Front-left hip | 14 |
+| 1 | Front-left knee | 15 |
+| 2 | Front-right hip | 0 |
+| 3 | Front-right knee | 1 |
+| 4 | Rear-left hip | 12 |
+| 5 | Rear-left knee | 13 |
+| 6 | Rear-right hip | 2 |
+| 7 | Rear-right knee | 3 |
+
+(Before 12-07: joint j on channel j.) Raw-channel diagnostics (`servo_test`, `servo_hold`, `servo_off`, `pca_full_on`, `find_channels.py`, `pin_test.py`, `SERVO_TEST_CHANNEL`) take the **PCA channel**.
 
 ### Servo conventions
 
@@ -158,7 +163,7 @@ Python package: `paho-mqtt 2.1.0` is in the App Lab base image and also listed i
 
 ---
 
-## 5. Skills spec (12 skills)
+## 5. Skills spec (17 skills)
 
 | Skill | Arguments | Notes |
 |---|---|---|
@@ -171,6 +176,11 @@ Python package: `paho-mqtt 2.1.0` is in the App Lab base image and also listed i
 | `turn` | `direction` (left/right), `steps` (1–10) | |
 | `wave` | `times` (1–3) | one front leg raised and waved (shift weight first) |
 | `wiggle` | `times` (1–3) | side-to-side body shake |
+| `pushup` | `times` (1–3) | 12-05: front feet 76 → 70 mm, rear → 79 mm (nose down), hold 0.3 s, up; 1.7 s each |
+| `bounce` | `times` (1–3) | 12-05: whole body dips 76 → 70 mm and back; 0.6 s each |
+| `nod` | `times` (1–3) | 12-05: "yes" — front ±4 mm / rear ∓2 mm pitch, smooth envelope; 1.0 s each |
+| `kick` | `times` (1–3) | 12-05: feet slide back 12 mm (body forward over FL/FR/RL), RR tucks, kicks backward (hip −45, knee 15), tucks; ~1 s per kick, 5.6 s for 3 |
+| `shake_paw` | — | 12-05: wave's lean-back base, FR held out forward (hip 50, knee −5), hip shakes 50 ↔ 38 ×3; 5.1 s |
 | `wait` | `seconds` (1–5) | |
 | `show_text` | `text` (≤20 chars) | LED matrix, scrolling |
 | `send` | `topic` (must start `ME193/q/`), `message` (≤100 chars) | MQTT publish |
@@ -206,7 +216,7 @@ Strip code fences; take text from first `{` to last `}`; `json.loads`. On failur
 
 ### System prompt
 
-The exact text is in `python/prompts.py` (`SYSTEM_PROMPT`). Changes from Session 0: state moved to the user message (decision 11-30); Session 2 added a mood guide, rules (only listed args, no emoji, ≤4 actions, default steps 2/times 1, reply ≤15 words, decide from CURRENT state, "if" conditions, `send` only when asked, "again" = previous actions with same numbers), a "scared" example, and removed the "do that again but backwards" example (the model copied its step count). The user message sent to the LLM is:
+The exact text is in `python/prompts.py` (`SYSTEM_PROMPT`). Changes from Session 0: state moved to the user message (decision 11-30); Session 2 added a mood guide, rules (only listed args, no emoji, ≤4 actions, default steps 2/times 1, reply ≤15 words, decide from CURRENT state, "if" conditions, `send` only when asked, "again" = previous actions with same numbers), a "scared" example, and removed the "do that again but backwards" example (the model copied its step count). 12-05 (RQD2 asked for the motion skills): two skill-list lines added, `pushup | bounce | nod | kick: times (1-3)` and `shake_paw`, then (RQD2's OK) examples `kick the ball` → `kick 1` and `give me a high five, then do 2 push-ups` → shake_paw, pushup 2 (both from the backup), and two **"attitude" examples** (RQD2 likes the robot sometimes adding its own actions — "technically follows what I asked, while still disagreeing"): `come over here` → walk forward 2 + bow ("Added a bow, I have style.") and `stop showing off and just sit` → wiggle 1 + sit ("Fine, sitting... after one last wiggle."). No new rules, mood-guide words or aliases. Then `take 3 steps forward` → walk forward 3 (plain, balances the walk+bow example) and `wave goodbye` → wave 1 + show_text BYE (pulls "wave" back from shake_paw). All 01a1c1b examples kept (11 examples now). The user message sent to the LLM is:
 
 ```
 Robot state: posture=standing, battery=5.1V (ok), pitch=2deg, roll=-1deg, upright=yes
@@ -249,7 +259,47 @@ Event flow: MCU detects fall (|roll| or |pitch| > 45° for > 0.3 s) or low batte
 
 ---
 
-## 8. Current status (end of Session 4, 12-03)
+## 8. Current status (Session 7, 12-07)
+
+**12-07 (Session 9, latest): RL walk didn't work on the robot (RQD2) -> `#define WALK_RL 0`: `walk forward` is the IK creep gait again.** RL code/weights kept (switch back with `WALK_RL 1`; retrain with L_LOWER 53.134 first). App restarted (RQD2's request) -> flashed this + the reverted P_SIT + the IMU guard: hw_status PCA9685/MPU6050 ok, rl_selftest says WALK_RL 0, `check walk forward 2` OK (peak 151 deg/s), MQTT connected. Details of how the RL walk failed: not given.
+
+**12-07 (Session 9, later): P_SIT reverted to the original {5,-10,-31,71}** at RQD2's request (hand-tuned {-20,-10,-25,71} kept as a comment in legs_prototype2.h; tools/poses.json unchanged). Flashed 12-07 (later restart). Seen over MQTT before that (old firmware + hand-tuned sit): falls during 'can you stand up' (wiggle/bow/shake_paw plan), 'sit' + wiggle, and 'wave hi' (wave does not use P_SIT). LLM plans ignore requests (e.g. stand up -> bow/wiggle/turn): RQD2 12-07: don't touch the LLM.
+
+**12-07 (Session 9, latest): corrupt IMU reads.** Read-only checks on the board (nothing moved, servos left as they were): `rl_selftest` still OK (err 1e-6, 1.5 ms/step), `check walk forward 3` OK, `hw_status` PCA9685 ok / MPU6050 ok. But **6 of 150 `rl_imu` reads were all 0xFF bytes** (grav -0.577 x3, gyro 0; byte count right, so `mpuReadSim` accepted them; old guard `n < 1` raw LSB). At 50 Hz that is ~2 bad samples/s fed to the policy as a ~55 deg tilt (and into the auto-level average). **Fix in sketch.ino:** `accelPlausible()` (|accel| > 0.25 g = 4096 LSB) in `mpuReadSim` and `mpuPitchRoll`; a rejected read = a failed read (RL walk reuses the last sample, 10 in a row -> halt + sit). **Flashed 12-07 (app restart, RQD2's OK):** rl_selftest OK, motion_check OK, falls 0; bad reads are now rejected (`rl_imu` says `imu unavailable`), 17/150 in that sample (~11%, 4% before: the rate varies). Root cause is probably the shared header I2C bus (PCA9685 + MPU, wiring) - not investigated. get_state at the time: lying, falls 3.
+
+**12-07 (Session 8): `walk forward` now runs RQD2's RL policy (`WALK_RL 1` in sketch.ino; `0` = the IK walk, untouched).** Files: `policy/` (RQD2's walk_task.py, load_robot.py, robot.xml, scene.xml, model_999.pt - treat as read-only), `sketch/rl_walk.h` (reference gait + MLP), `sketch/policy_weights.h` (generated), `tools/rl_reference.py` (Python twin), `tools/export_policy.py`. Spec, all from walk_task.py / the checkpoint / mjlab 1.6.1 + rsl_rl 6.1.0 source:
+- Residual policy: joint_deg = reference gait(t) + SIGN[j]*deg(0.15*action). Reference = walk_task.firmware_gait (period 2.7, stride 39.5, lift 9.9, height 125.2, sway 9.9, gap 0.30, bias 9.9; IK with **sim legs 67.2 / 67.8 mm**; clamp to walk_task's old CAL). Starts from its t=0 pose {26.1, -43.0, 26.1, -43.0, -17.1, 43.0, -17.1, 43.0} (not P_STAND), ramps in over half a cycle, no ramp-out (ends mid-gait, then the usual synchronized stand). steps = 2.7 s cycles.
+- Obs (20): gyro rad/s, gravity direction, last action, sin/cos clock (2.7 s), swing schedule (FL FR RL RR). Sim trunk frame x = left, y = back, z = up -> sim = (chip Y, -chip X, chip Z) after the face-down flip. Gyro +-250 deg/s set in mpuBegin. Normalizer (x-mean)/(std+0.01); MLP 20-128-128-8 ELU; deterministic = mean.
+- Action order = robot.xml joint order (RR hip, RR knee, FR hip, FR knee, RL hip, RL knee, FL hip, FL knee), from mjlab's find_joints_by_actuator_names (natural order). [VERIFY] if training used another mjlab version.
+- RQD2's choices: speed cap 250 deg/s during the RL walk only (SLEW_MAX 180 elsewhere); auto-level: 0.5 s still at the start pose, gyro bias + tilt subtracted for that walk.
+- Verified on the board (12-07, flashed): rl_selftest C vs Python policy err 1e-6, gait err 0, 1.4 ms/step; motion_check walk forward 3 (reference only) inside CAL, peak 220 deg/s; IMU gyro bias ~0.07 rad/s on one axis at rest. **Not yet run on the robot.**
+
+**12-07 (Session 8): new sit / lie_down, hand-tuned by RQD2.** New tool `tools/pose_tune.py` (README "Tune sit / lie_down poses"): like `calibrate.py offset`, `+ - ++ -- =N ok` per pose value (front hip, front knee, rear hip, rear knee; left/right together), reads CAL + poses from the sketch, CAL min/max NOT applied while tuning (only servo 0-180), saves `tools/poses.json`. Results in `legs_prototype2.h`: `P_SIT {-20,-10,-25,71}` (was {5,-10,-31,71}), `P_LIE` tuned too ({43,75,23,70} -> 65 -> {38,70,18,60}) but the robot could not get up from it, even rear-first via sit -> **reverted to the original {43,-70,-43,70}** (RQD2; tries kept as a comment). CAL front knee max 60 -> 75 (joints 1, 3) for that lie_down; **kept at 75 after the revert** (RQD2; nothing needs it now; FR knee servo can reach 3 deg). Compiles; flash status in the session log. Get-up code (lie -> sit -> stand, then rear-first) was tried for the tuned lie_down and **removed** with the revert: from lying, skills/motions move straight to their pose again, as before 12-07. Also 12-07: rear-right knee was in the wrong position -> robot tipped back-right during "say hi"; RQD2 fixed it mechanically (sketch CAL unchanged).
+
+**12-07 (latest): fall reflex.** IMU signs confirmed by RQD2 (nose down → pitch +, right side down → roll +). Sketch `fallUpdate()` (in `loop()`, 50 Hz): |pitch| or |roll| > 45° for > 0.3 s while servos are on → `haltThen("fall reflex", "lie_down")` (stop skill/motion/text, freeze, lie_down; a limp robot stays limp). Once per fall, re-armed after 1 s upright. Accelerometer-only tilt (no gyro filter; enough for 45°/0.3 s). Heartbeat no longer cancels a running `lie_down`. Python learns of it: `skill_state` → `idle posture=lying fell` until the next `run_skill`; `BridgeMCU.run_skill` then raises → plan stops, MQTT "Error: I fell over, so I stopped and lay down"; `get_state` has `falls` (count) and upright=false while tilted (status `fallen`, walk/turn refused). Not done: the LLM event prompt (Session 5 item). Tests: test_bridge_mcu 15 PASS (new fall test), test_skills 0 fail, test_brain 0 fail. **Flashed 12-07; verified on the robot (RQD2): tilted in the air → it lay down.** Not yet tried: push-over on the floor mid-motion, fall mid-plan over MQTT.
+
+**12-07: prototype2 v2 + new MPU-6050.** Robot test of v1 (RQD2): stand + sit hold; walk / wiggle / shake_paw / wave fall — the **rear-left servo sags** and the robot falls to the left. Cause: knee torque (load × sideways knee–foot distance). At the v1 walking height 110 mm the rear knees had 26.6 mm (prototype1: 18.0; stand at 116: 18.2, holds). **v2 in `legs_prototype2.h`:** walk/turn height 116 (= stand), lift 7, period 4.2 s; wave/shake_paw base 117/110 (rear 30 mm, prototype1 wave 32); wiggle roll 3; pushup 107/118; bounce 108; nod 3/1.5; gait_set height 106–116. Python-port check: all motions OK, peak 157 deg/s. Compiles. **Flashed 12-07; MCU motion_check OK for all 11 (walk peak 151, wave/kick 157).** Not yet run on the robot.
+- **New MPU-6050 on the header SDA/SCL** (shared with the PCA9685, RQD2 12-07). `IMU_BUS` → `Wire` in `sketch.ino` (was `Wire2` = A4/A5). Before the change nothing answered on A4/A5 (0x68) or 0x69. Flashed: `MPU6050 ok`, robot still: pitch −2.1, **roll 178.6 → chip mounted face down** → `get_state` said upright=false, which makes the Python validator refuse walk/turn over MQTT. Fix `IMU_UPSIDE_DOWN 1` flips Y/Z (180° about X); **flashed 12-07: roll ≈ 0, upright=true.** `tools/imu_watch.py` prints pitch/roll live. [VERIFY] signs: roll ≈ 0, nose down → pitch +, roll right → roll + (if pitch is wrong, the chip was turned about Y: flip X/Z instead). Fall reflex still not written.
+
+**12-07 (later): new legs → prototype2.** RQD2 changed the linkages to **67.2 mm (hip→knee) / 53.134 mm (knee→foot)**; the robot fell when walking. Cause: every motion starts at the walking "home" height 76 mm, which with the new links needs ~103° of knee bend, far past the −65/+75 knee limits → all knees clamped, feet not where the gait math put them (all motions failed the limit check with the old numbers).
+- **Saved as prototype1** (RQD2's choice: selectable file + switch): everything leg-dependent moved out of `sketch.ino`/`gait.h` into `sketch/legs_prototype1.h` (L_UPPER/L_LOWER, CAL[], P_* poses, GAIT_DEFAULT + history, motion constants, gait_set height range). `sketch/legs.h` = shared types (Pose, JointCal, GaitParams, N_JOINTS) + picks the file from `#define LEGS` (line 48 of `sketch.ino`). `gait.h` = math only. **LEGS 1 builds a .bin/.hex byte-identical to the pre-split firmware** (verified).
+- **prototype2** (`sketch/legs_prototype2.h`, `LEGS 2`, the current setting): heights ×1.467 (new reach 120.3 / old 82: home 110 mm, lift 9, wave 105/94, pushup 101/115, bounce 101), fore/aft mm unchanged (body is the same: stride 24, sway 6, bias 6, turn 16/7, wave lean 18, kick shift 12, wiggle/nod amplitudes), timings unchanged; poses = prototype1 foot positions with heights ×1.467 through the new IK (stand {14,−30,−14,30} = 116 mm; feet within ~2 mm under the hips). CAL offsets/directions unchanged (RQD2: same horns); knee limits widened (RQD2: "widen as needed, I'll watch"): front knee min −65 → −75, rear knee max 75 → 80 (servo 173°). Usable `g height` range only 104–112 mm.
+- Checked with a Python port of the gait math (scratch file, not kept in the app; it reproduces the MCU motion_check for prototype1 — on the robot use `check <motion>` in pose_test.py): all 11 motion checks OK for prototype2 (inside CAL, peak 157 deg/s, start/end at home). Compiles with LEGS 1 and 2. **Flashed 12-07 (LEGS 2, app restarted):** `gait_get` shows the prototype2 defaults, PCA9685 ok, **MCU `motion_check` OK for all 11** (walk/turn ×3 both ways, wave 3, shake_paw, wiggle 3, pushup 3, bounce 3, nod 3, kick 3; peak 157 deg/s), same numbers as the Python port. **Not yet run on the robot.**
+- Risk: longer legs ≈ double the knee torque (knee ~30 mm off the foot line at home vs ~15 mm before); MG90S may sag/stall. Higher hips also make the robot tip more easily.
+
+
+**12-07: servo channels changed (RQD2 re-plugged the servos).** New map in section 2 (FL 14/15, FR 0/1, RL 12/13, RR 2/3, hip/knee). Sketch: `JOINT_CH[]` (joint → channel) used in `writeJoint` and `releaseAllJoints`; `jointForChannel()` so the raw-channel diagnostics release the right joint. Joint indices, `CAL[]` (offsets/directions/limits), poses and `gait.h` are unchanged, on the assumption that the same servos and horns were only moved to other PCA outputs. `tools/mount_servos.py` and `tools/calibrate.py` take joint numbers 0–7 and drive `CHANNEL[j]`; `calibration.json` is still keyed by joint and its `channel` fields now hold the new channels. Sketch compiles and was flashed (app restarted 12-07). After the restart `hw_status` showed an empty I2C bus (PCA9685 MISSING) — the re-plugging had loosened the I2C wires; RQD2 reseated them → `PCA9685 ok` at 0x57. **The new map has not been seen moving the robot yet** (section 9). Python app code is unchanged (it never used channel numbers).
+
+### Session 6 (12-05)
+
+**12-05: faces feature removed; app restored to GitHub commit 01a1c1b at RQD2's request (the faces prompt changes broke the LLM behaviour he liked). Old version backed up in ~/ArduinoApps-backups/quadbot-2026-12-05-faces.** (Also as `~/ArduinoApps-backups/quadbot-2026-12-05-faces.tar.gz`.) `~/ArduinoApps/quadbot` is the same App Lab app as before (same path/name, still the boot default). It holds the 01a1c1b files (no `show_face`, no `matrix_face.h`, `LLM_MAX_TOKENS` 160) **plus the 5 motion skills added back later on 12-05 at RQD2's request** (see below). `CAL[]`, `tools/calibration.json` and `GAIT_DEFAULT` are identical to the backup. RQD2 chose to bring back the 5 motion skills and the hardware notes (feet no longer slip, no longer strongly front heavy); nothing else from the backup.
+- Tests (12-05): test_skills 29 PASS / 0 fail, test_bridge_mcu 13 PASS (all), test_brain 11 PASS / 0 fail.
+- Live on the robot over MQTT (12-05, `MOCK_MCU=False`): "wave hello and show HI on your screen" (first command, 99.8 s incl. model load) → the model left out the `]` closing the actions list → rejected, no motion; sent again: wiggle 2, bow, show_text HI, send "Hello! Ready to go!" (31.1 s; no wave). "wiggle twice, then sit down" → wiggle 2, sit (14.3 s). "you did great, celebrate!" → wiggle 2, bow, show_text HAPPY!, send "Celebrating!" (27.2 s). No face skill anywhere, no MCU errors. show_text ran without error on the MCU; [VERIFY] RQD2 sees the text on the matrix.
+
+**12-05 (later): 5 motion skills added back** from the backup at RQD2's request: `pushup`, `bounce`, `nod`, `kick` (times 1–3), `shake_paw` (no args). `sketch/gait.h` and `tools/pose_test.py` copied from the backup (gait.h = 01a1c1b + the new motions; wave was only moved into a shared `waveBaseJoints()`, same math); `sketch.ino` got only the motion dispatch (no face code); `mcu.py` mock timings; `skills.py` skill table + status text; `prompts.py` two skill-list lines. Not ported (they were LLM behaviour changes): skill aliases, missing `times` → 1, the motion examples, mood-guide words. Sketch compiles and was flashed (app restart); MCU `motion_check` OK for all 5 (pushup 3, bounce 3, nod 3, kick 3, shake_paw; peak 157 deg/s on kick) and still OK for wave/wiggle/walk/turn. Tests: test_skills 32 PASS / 0 fail, test_bridge_mcu 13 PASS, test_brain 0 fail. **The new motions have NOT been run on the robot yet** (section 9).
+- LLM bench 12-05 (straight to llama.cpp, no memory, nothing sent to the robot, all plans valid): "do 2 push-ups" → pushup 2 ✓ · "bounce three times" → kick 3, bounce 3, wiggle 3 (extra moves) · "nod yes" → nod 1 ✓ · "kick the ball" → shake_paw, wiggle 2, bow ✗ (no kick) · "shake my hand" → shake_paw, wiggle 2, bow ✓+extras · "high five, then 2 push-ups" → shake_paw, pushup 2, bow ✓ · "wave hello and show HI" → wave 2, HI, send ✓ · "wiggle twice, then sit" → wiggle 2, sit ✓ · "celebrate" → wiggle 2, bow, HAPPY!, send ✓ (same style as before). 10–23 s per request; two took ~100–113 s (model load / uncached prompt after the change).
+
+### End of Session 4 (12-03)
 
 **The whole pipeline works on the real robot.** Natural-language MQTT command → Qwen 3.5 0.8B plan → validator → `BridgeMCU` → sketch → servos / LED matrix. Verified end to end on 12-03 ("wave hello and show HI on your screen", "wiggle twice, then sit down", "stand up and turn left 2 steps"; RQD2 saw the HI on the matrix).
 
@@ -258,13 +308,16 @@ Event flow: MCU detects fall (|roll| or |pitch| > 45° for > 0.3 s) or low batte
 | Poses: stand, sit, lie_down, bow, stretch | ✅ work on the robot (re-checked after the new offsets; all 4 feet touch the ground) |
 | wave | ✅ works (v3: feet slide forward under the body + rear crouch, `wave_lean` 18; FL knee 5° straighter, `wave_fl_knee` 5) |
 | wiggle | ✅ works |
-| walk | ⚠️ works but the feet SLIP — RQD2 is redesigning the feet (not a code issue). **Placeholder:** RQD2's RL policy (MJLab) will replace it |
+| walk | ✅ works; **feet no longer slip** (RQD2, 12-05: new feet). **Placeholder:** RQD2's RL policy (MJLab) will replace it |
+| Weight balance | RQD2 (12-05): **no longer strongly front heavy.** The front-heavy fixes are still in (`bias` 6, wave lean-back `wave_lean` 18, `turn_sway` 7, kick's forward shift); they were tuned for the old balance — re-check wave/turn/kick and lower `bias` / `wave_lean` if the robot now tips BACK |
+| pushup, bounce, nod, kick, shake_paw | 🆕 12-05, in `sketch/gait.h`. Flashed; MCU `motion_check` OK (inside CAL limits, peak ≤ 157 deg/s, start/end at home). **Not yet run on the robot** |
 | turn | ⚠️ worked after retune (bias 6, turn_sway 7) but rocked; **not re-checked since the offsets changed** |
 | show_text (LED matrix) | ✅ works (own 3×5 font, non-blocking scroll) |
 | Joint calibration | ✅ `CAL[]` offsets **+8, 0, −3, −12, +7, +3, −9, +7** (ch 0–7), directions confirmed twice, widened limits kept. FR knee −12 > half a tooth → horn probably one tooth off; refit only if that knee runs short |
 | IMU | ❌ MPU-6050 dead (fried). Sketch is ready for a new module on **A4=SDA / A5=SCL** (`Wire2`), 5 V VCC. No fall detection until then: `get_state` reports upright=true, pitch/roll 0 |
+| IMU (12-07) | new MPU-6050 on the header SDA/SCL bus (`IMU_BUS Wire`); not yet flashed/verified. No fall reflex yet |
 | Battery monitoring | Dropped (RQD2's decision): battery reported as `ok`, never refuses |
-| Safety | joint clamp + slew (CAL / 180 deg/s cap), staggered enable, `stop` → freeze + sit, heartbeat (moving + Python silent 5 s → sit). Fall reflex missing (no IMU) |
+| Safety | joint clamp + slew (CAL / 180 deg/s cap), staggered enable, `stop` → freeze + sit, heartbeat (moving + Python silent 5 s → sit), **fall reflex (12-07): tilt > 45° for 0.3 s → stop + lie_down** (works: tilt test in the air) |
 | LLM | zero-shot, unchanged. Sometimes drops part of a multi-part request or adds unasked actions — see section 11. **Leave it alone unless RQD2 asks** (rule 9) |
 
 Tests: `tests/test_bridge_mcu.py` (fake Bridge), `tests/test_skills.py`, `tests/test_brain.py` all pass. On the MCU, `motion_check` passes for every motion at the current `GAIT_DEFAULT` (peak ~157 deg/s, no clamping). How to drive the robot from a PC over MQTT: README / section 4 (topics `ME193/q/RQD2/cmd`, `/status`, replies on `ME193/q/RQD2`).
@@ -281,12 +334,46 @@ Tests: `tests/test_bridge_mcu.py` (fake Bridge), `tests/test_skills.py`, `tests/
 
 ## 9. Next session: tasks
 
-**Start here (after Session 4, 12-03).** Ask RQD2 which one he wants; don't start on all of them.
+**NEXT UP (12-07): walk is back on the IK gait (WALK_RL 0). If RQD2 wants RL again:** RQD2 retrains the policy with L_LOWER = 53.134 mm** (RQD2 12-07: 53.134 is the real lower leg; walk_task.py's 67.8 is wrong). Retraining is RQD2's own MJLab work; `policy/` stays read-only for Claude. When the new checkpoint + walk_task.py arrive: set `RL_L_UPPER/RL_L_LOWER` in `sketch/rl_walk.h` AND `L_UPPER, L_LOWER` in `tools/rl_reference.py` to walk_task.py's values (both hard-coded; they must match the TRAINING file, not the robot), re-read the gait constants / start pose / obs / action scale from the new walk_task.py (they may change too), `python3 tools/export_policy.py policy/model_XXX.pt`, restart, `rltest`, `check walk forward 3`.
+Meanwhile the current policy (IMU guard flashed) can still be tried in the AIR: `rltest`, `rlimu` signs (nose down -> grav y < 0, right side down -> grav x < 0), `walk forward 1` with `arduino-app-cli monitor` open (actions mostly within +-1). These checks (IMU mapping, action order) carry over to the retrained policy. Floor test is better done with the retrained one. In `tools/pose_test.py`: `rltest` (OK?), `rlimu` while tilting (nose down -> grav y < 0, right side down -> grav x < 0; if a sign is wrong the mapping in `mpuReadSim` is wrong - fix before walking), `walk forward 1` in the air (watch `arduino-app-cli monitor`: actions mostly within +-1), then on the floor. If it fails: compare with `#define WALK_RL 0`. Known gaps: sim lower leg 67.8 mm vs prototype2 53.134 mm (the joint angles are replayed as trained, so the real feet are ~111 mm below the hips, 14 mm forward, instead of the sim's 125 / 9.9); MG90S vs sim servo; the rear-left sag.
+
+
+**DONE 12-07 (Session 8, see section 8): RL walking policy for `walk forward`.** Original plan, kept for reference: RQD2 has an MJLab RL walking policy (a `.pt`, rsl_rl style) trained on **this robot, prototype2 legs** (67.2 / 53.134 mm, 8 joints, same joint order, + = toward the front). It is a NEW policy, not the one in `silly-walk-sim`.
+
+*Files RQD2 copies to the board, into `~/ArduinoApps/quadbot/policy/` (folder already exists):*
+
+| File | Why it's needed |
+|---|---|
+| the policy checkpoint (`model_XXX.pt`) | network weights + observation normalizer (mean/std) |
+| the **MJLab task / env config** (`.py`, like silly-walk-sim's `drive_task.py`) | defines the **observations** (which terms, order, units, scaling, noise), the **actions** (offsets from a default pose × action scale, or absolute angles; rad or deg), **control rate** / decimation (e.g. 50 Hz), default joint pose, PD gains, velocity command (if any), gait phase/clock (if any), episode length, reset pose |
+| the **robot model** (`robot.xml` / `scene.xml`, MJCF) | joint names + order, joint axes / sign directions, joint limits, actuator type (position servo? kp?), body frame (which way is x forward / z up), IMU site position |
+| *optional* `policy.onnx` (if exported) | lets us check the C implementation's output against the real network |
+| *optional* any notes on training (command speed it walks at, what "good" looked like in sim, video) | helps tune and judge the real robot |
+
+Copy from the PC (board `RQ-D2`, Wi-Fi address seen 12-07: 10.247.137.33; or `RQ-D2.local`; or `adb push` over USB):
+```
+scp model_XXX.pt task.py robot.xml arduino@10.247.137.33:~/ArduinoApps/quadbot/policy/
+```
+
+*Plan once the files are there* (RQD2 chose: run it the way silly-walk-sim does = **on the MCU**; silly-walk-sim's approach is followed but its code is NOT copied — rule 10 still applies to its code):
+1. Read the task config + checkpoint (no PyTorch on the board: read the `.pt` zip/pickle directly) and write the exact observation/action spec into this file. Don't guess any term — ask RQD2 if the config doesn't say.
+2. Board tool (quadbot's own) that converts the weights + normalizer to `sketch/policy_weights.h`; a small C MLP (`sketch/policy.h`); check C vs a Python reference on fixed test vectors (and vs ONNX if given).
+3. Sketch: policy runs at its training rate in place of `walkJoints()` for `walk forward` only (the seam: `motionTargets()` / `motionUpdate()`); outputs → joint degrees through CAL clamp, 180 deg/s slew cap, fall reflex, `stop`/heartbeat. walk backward / turn / wave / etc. stay procedural. Observations need sensors we may not read yet: **gyro** (MPU-6050 gyro registers, not read yet — only accel), projected gravity (from the accel/complementary filter), joint positions (= commanded `jointCur`, no servo feedback), joint velocities (estimated from commanded), last action.
+4. Gaps to expect: sim motors vs MG90S (weaker, slower, no position feedback; the rear-left already sags), so start slow/in the air and check with RQD2.
+
+**Start here (after Session 7, 12-07).** Channel map: done (RQD2: all joints moved correctly). IMU signs: confirmed.
+- **Fall reflex: works** (12-07, RQD2): tilted in the air and pushed over during `wiggle 3` on the floor → stopped and lay down.
+- **prototype2 v2 (taller):** RQD2: the rear-left servo "no longer sags as much. It's still a concern, but it's better." Over MQTT a fall mid-plan should give "Error: I fell over, so I stopped and lay down".
+- **Flash v2 + IMU** (restart), then `hw_status` / `get_imu` (robot standing still: pitch/roll near 0?) and `check` every motion. **Then try prototype2 v2** in `tools/pose_test.py`; watch the rear-left knee. If it still sags: swap that servo for a spare (it may be weak), or try `g height`/`g bias` lower. Same order as before, in the air: `stand`, `sit`, `lie_down`, `bow`, `stretch` — RQD2 watches the widened knees (front −75, rear 80) for clearance; then on the floor: `walk forward 1`, `turn left 1`, `wiggle 1`, `wave 1`, then the rest. Tune with `g bias/sway/turn_sway/height` (height only 104–112), put good values into `GAIT_DEFAULT` in `sketch/legs_prototype2.h`. If it falls, ask which way.
+- If a pose is too tall/short or a foot isn't under the hip: edit the `P_*` in `legs_prototype2.h` (prototype1 stays untouched).
+- To go back to the old legs: `#define LEGS 1` in `sketch.ino`, restart.
+- If RQD2 wants to try the new motions (12-05, flashed, math checked, never run on the robot): `tools/pose_test.py` with the robot on the floor: `pushup 1`, `bounce 2`, `nod 2`, `shake_paw`, `kick 1` (kick last: the only one that balances on 3 legs with the body shifted forward; if it tips toward RR, raise `KICK_SHIFT_MM`; if it tips forward, lower it). pushup/bounce/nod are shallow (~6 mm) because of the front knee −65 limit. Also re-check wave/turn now that the robot is less front heavy (lower `bias` / `wave_lean` if it tips back).
+
+### Earlier task list (12-03), on hold — only if RQD2 asks
 1. **New IMU (when RQD2 has it):** wire on A4/A5 (5 V VCC, GND shared, AD0 open). Check `hw_status` = `MPU6050 ok` and `get_imu` non-zero (no code change needed). Then: signs with X forward (tilt nose down / roll right), own complementary filter (NOT from silly-walk-sim), fall detection (|pitch| or |roll| > 45° for > 0.3 s) → stop + lie_down on the MCU, report to Python; `get_state` then gives real pitch/roll/upright.
-2. **Re-check turn and walk after the offset change** (`tools/pose_test.py`: `turn left 2`, `walk forward 2`). Tune live with `g bias ..`, `g turn_sway ..`, `g turn_stride ..` (check with `check turn left 3` first), then put good values into `GAIT_DEFAULT` in `sketch/gait.h`. Walk slipping waits for RQD2's new feet.
-3. **RL walking policy (when RQD2 has it):** it replaces `walkJoints()` as the source of the 8 joint targets per 50 Hz tick (`motionTargets()` / `motionUpdate()` in `sketch.ino`). Keep: joint order = PCA channel, joint degrees (+ = toward the front, hip 0 = leg down, knee 0 = straight), CAL limits, 180 deg/s cap, start/end at the home pose. turn/wave/wiggle stay procedural. Ask RQD2 for the policy's observation/action format; don't guess it.
+2. **Re-check turn and walk after the offset change** (`tools/pose_test.py`: `turn left 2`, `walk forward 2`). Tune live with `g bias ..`, `g turn_sway ..`, `g turn_stride ..` (check with `check turn left 3` first), then put good values into `GAIT_DEFAULT` in `sketch/legs_prototype2.h`. (Feet no longer slip, 12-05.)
+3. **RL walking policy (when RQD2 has it):** it replaces `walkJoints()` as the source of the 8 joint targets per 50 Hz tick (`motionTargets()` / `motionUpdate()` in `sketch.ino`). Keep: joint order = joint index 0–7 (FL hip, FL knee, FR hip, FR knee, RL hip, RL knee, RR hip, RR knee; PCA channel via `JOINT_CH`), joint degrees (+ = toward the front, hip 0 = leg down, knee 0 = straight), CAL limits, 180 deg/s cap, start/end at the home pose. turn/wave/wiggle stay procedural. Ask RQD2 for the policy's observation/action format; don't guess it.
 4. **Session 5 (later):** MCU → Python event notify (fall) + the event prompt (`skills.EVENT_SKILLS`), demo-command testing.
-5. **LLM improvements: only if RQD2 explicitly asks** (rule 9, section 11).
 
 ### Session 3–4 work notes (12-03), for reference
 
@@ -333,7 +420,7 @@ Session 3 goal: MCU side (sketch), matching the Bridge contract in section 3.
 
 Planned later sessions (adjust as needed):
 - **Session 4:** Creep gait (walk/turn), wave, wiggle; end-to-end with real MCU.
-- **Session 5:** Event handling (MCU → Python notify → LLM with event prompt, `skills.EVENT_SKILLS` already defined), demo-command testing, bug fixes. Optional LLM improvements listed in section 11.
+- **Session 5:** Event handling (MCU → Python notify → LLM with event prompt, `skills.EVENT_SKILLS` already defined), demo-command testing, bug fixes.
 - **Stretch:** MuJoCo model.
 
 ## 10. Decision log
@@ -348,11 +435,19 @@ Planned later sessions (adjust as needed):
 | 11-30 | Robot state goes at the top of each user message, not in the system prompt | The llm brick fixes the system prompt when the object is created (it is stored in the memory buffer). A fixed system prompt is also cached by llama.cpp (568 tokens are reused each call). |
 | 11-30 | Raw-register I²C drivers for PCA9685 and MPU-6050, no Adafruit/other libraries | Removes the library-compatibility risk on the Zephyr core; both chips need only a few registers. |
 | 11-30 | Sketch Bridge handlers use `provide_safe` | Runs them in `loop()`, so I²C is never used from two threads at once. |
-| 12-03 | LLM kept as is (no prompt/validator/model changes) | RQD2 likes the current behaviour. Improvement options recorded in section 11; implement only when RQD2 asks. |
+| 12-03 | LLM kept as is (no prompt/validator/model changes) | RQD2 likes the current behaviour. Change it only when RQD2 asks. |
+| 12-05 | Faces feature removed; app restored to GitHub commit 01a1c1b at RQD2's request (the faces prompt changes broke the LLM behaviour he liked). Old version backed up in ~/ArduinoApps-backups/quadbot-2026-12-05-faces. | RQD2 liked the 01a1c1b LLM behaviour, incl. the extras it adds on its own (bowing, dancing, "Gotcha" on the matrix); the 12-04/05 prompt rewrite (faces + new examples) broke it. Same App Lab app/path kept; nothing pushed to GitHub. |
+| 12-05 | 5 motion skills added back from the backup (pushup, bounce, nod, kick, shake_paw); prompt gets only their two skill-list lines, `skills.py` only the table entries | RQD2 asked for the motion skills (explicit request, rule 9). The other 12-05 LLM changes (aliases, missing times → 1, examples, mood guide) were left out so the 01a1c1b behaviour stays as close as possible. |
+| 12-05 | Prompt example "kick the ball" → kick 1 added (from the backup); rule: never remove examples, adding is OK | Without it the model answered "kick the ball" with shake_paw/wiggle/bow. RQD2: "don't remove examples. you can always add more examples". |
+| 12-05 | Examples added: high five + 2 push-ups; two "attitude" examples (do what was asked + one small extra, cheeky reply) | RQD2 wants occasional extra/dropped actions (attitude) while most requests are still followed. `tests/bench_skills.py`, 3 runs × 22 requests: without attitude examples followed 95%, extras in 8/60 plans; with them followed 95%, extras in 15/60. Done with examples only (adding examples is allowed). |
 | 12-03 | Walking = placeholder creep gait; RQD2's RL policy will replace walkJoints() | RQD2 is training a straight-walking policy in MJLab (his own sim). |
 | 12-03 | Leg lengths 42 / 40 mm (upper / lower) | Measured by RQD2 after the leg redesign. |
 | 12-03 | No battery monitoring (battery_v None, never "low") | RQD2: not doing battery life. Low-battery reflex and A0 divider dropped. |
 | 12-03 | run_skill is non-blocking on the MCU; Python polls skill_state | MCU loop never blocks (slew/heartbeat keep running), halt is instant, polling = heartbeat. |
+| 12-07 | Servos moved to PCA channels 14/15 (FL), 0/1 (FR), 12/13 (RL), 2/3 (RR); joint index kept, `JOINT_CH[]` maps joint → channel | RQD2 re-plugged the servos. Keeping the joint index means CAL, poses, gait and the RL-policy joint order don't change. |
+| 12-07 | Leg-dependent numbers split into `legs_prototype1.h` (42/40 mm, saved) and `legs_prototype2.h` (67.2/53.134 mm), `#define LEGS` picks one | RQD2 changed the linkages and wanted the old setup kept as prototype1. One switch, no duplicated math. |
+| 12-07 | prototype2 numbers: heights ×1.467, fore/aft mm unchanged, timings unchanged; knee limits front −75 / rear 80 | Same leg proportions → joint angles stay near the tested ones; body unchanged → balance shifts stay in mm. RQD2 OK'd widening limits and checks clearance. |
+| 12-07 | Fall reflex on the MCU: accel tilt > 45° for 0.3 s → stop + lie_down, once per fall (re-arm after 1 s upright); Python stops the plan via skill_state `fell` | Safety rule 4 (reflex before any LLM). Accelerometer-only is enough for 45°; 0.3 s filters bumps. The LLM event prompt stays a later task. |
 | 12-03 | IMU on its own bus Wire2 (A4/A5) | On the shared header bus the old MPU ACKed but ignored writes; module died. |
 | 11-30 | MQTT: public broker test.mosquitto.org:1883, no credentials, constants in `config.py`; `mqtt_config.json` removed | RQD2: follow the `door-to-door-tracker` setup. Topics kept as spec (`ME193/q/RQD2/...`), no random suffix. |
 | 11-30 | Validator: repair cosmetic problems, reject motion/topic problems (details section 5) | The model often adds harmless extra args and emoji; rejecting those would fail most plans. Motion args and topics stay strict. |
@@ -364,7 +459,10 @@ Planned later sessions (adjust as needed):
 | 12-03 | Knee joint 0 = straight leg (lower leg in line with upper), not 90° bend | That is how the horns ended up at servo 90 (RQD2). Standing needs only a small bend. |
 | 12-03 | MPU-6050 parked (`USE_MPU 0` in sketch) | Browns out/resets on wake (section 8); RQD2 suspects the PCA side. Revisit later; fall detection waits. |
 | 11-30 | LLM call via `chat_stream` so `stop` can call `stop_stream()` | `chat()` can't be cancelled. |
+| 12-07 | sit hand-tuned by RQD2 (`tools/pose_tune.py`); tuned lie_down reverted (couldn't get up); CAL front knee max 60 -> 75 kept | RQD2: the old CAL ranges were for the old legs; any servo angle he sets is feasible. Only the limits the new poses need were widened; the rest of CAL still guards walk/motions/LLM plans. |
 
+| 12-07 | Lower leg = 53.134 mm (prototype2); the policy's walk_task.py 67.8 is wrong -> retrain | RQD2 (Session 9). Until then the current policy replays its trained joint angles (feet ~111 mm below the hips instead of 125). |
+| 12-07 | `walk forward` = RL policy on the MCU (`WALK_RL`), IK walk kept behind the switch | RQD2's plan (12-07). Runs where silly-walk-sim's does (MCU) but no code copied. Speed cap 250 deg/s for the RL walk only and per-walk auto-level: RQD2's choices. |
 ---
 
 ## 11. Known issues / unverified items
@@ -372,6 +470,8 @@ Planned later sessions (adjust as needed):
 **Resolved in Session 1:** Bridge API, `llm` brick model id / memory / temperature / thinking, how Python packages work (paho-mqtt is preinstalled; the app creates a venv in `.cache/.venv` on start, and `python/requirements.txt` works — verified Session 2 with paho-mqtt), system-prompt caching (yes, the static prefix is cached).
 
 **Board / tooling gotchas:**
+- **IMU reads ~4% all-0xFF** (Session 9, robot still, servos limp): rejected in code since Session 9 (`accelPlausible`), but the bus itself glitches. If RL walks halt with "rl walk: IMU lost", check the header SDA/SCL wiring / pull-ups shared by the PCA9685 and MPU-6050.
+- `mpuReady()` re-runs the full MPU init (reset + up to ~1 s of blocking retries) if ONE read of 0x6B fails, so with the glitchy bus a `get_state` / `rl_imu` / `hw_status` call can reset the chip and stall the MCU loop. During a walk only `get_state` from an MQTT status request does this (Python polls `skill_state` while a skill runs; rlStep and the fall reflex read the chip directly). Not fixed (scope); fix = retry the 0x6B read before re-initialising.
 - `arduino-app-cli app start` (CLI 0.13.0) does **not** stop the running app; it errors. Run `app stop <path>` first.
 - The CLI cannot download LLM models. Install them with App Lab (AI model tab) or the local daemon: `curl -X PUT http://127.0.0.1:8800/v1/models/llamacpp:Qwen3.5-0.8B-Q4_0`. Already done on this board (484 MB in `/var/lib/arduino-app-cli/models/llamacpp`).
 - `arduino-app-cli app new -b ...` did not write the brick into app.yaml; edit app.yaml by hand.
@@ -380,10 +480,9 @@ Planned later sessions (adjust as needed):
 **Session 2 findings:**
 - **Stop during prefill stalls the next command.** If `stop` arrives before the LLM has produced its first token (prefill, or the ~90 s first-call model load), the brick's `chat_stream` doesn't return until llama.cpp has generated all `max_tokens` (measured 54 s with 256). The robot halts instantly (safety OK); only the next command is delayed. Capped by `max_tokens=160` (~35 s). llama.cpp itself aborts as soon as the client closes the socket (tested), so the real fix would be calling `http://<llamacpp host>/v1/chat/completions` directly with our own streaming HTTP request and closing it on stop (~30 lines, bypasses the brick's API; only do it if this bothers RQD2 in practice).
 - Status shows `thinking` until that stalled call returns, even after `stop`.
-- **Repetition loop:** in the final live test "Show me you're tired" produced `wiggle` ×13+ until the 160-token cap; the truncated JSON was rejected ("please rephrase", no motion). "tired" is the weakest demo command. Ideas: add a "tired" style example to the system prompt (free, it's cached), or salvage the complete actions from truncated output (then MAX_ACTIONS=8 caps it).
+- **Repetition loop:** in the final live test "Show me you're tired" produced `wiggle` ×13+ until the 160-token cap; the truncated JSON was rejected ("please rephrase", no motion). "tired" is the weakest demo command.
 - The model still sometimes adds an unrequested `send` (copies the "Ready!" example) even with the "send only when asked" rule.
 - Model mistakes still seen: emoji in `show_text` (dropped by validator), `bow`/`sit` with `times` (dropped), `wait` with `times` (aliased), plans a walk when battery is low (validator rejects), conditional "only walk if battery is fine" with good battery often doesn't walk, "tired" → wiggle/bow, sometimes copies an example reply ("Backing away and hiding!").
-- Further latency ideas (not done): a shorter output format (e.g. `walk forward 3; sit`) would roughly halve generation time but changes the spec format; fewer actions; `n_predict`-style early stop after the JSON closes.
 - `arduino-app-cli app start` takes ~1.5 min (Session 2) + ~90 s model load on the first command; send test messages only ~30 s after start, or the app isn't subscribed yet.
 - Host python has no paho: run `tests/mq.py` / `tests/test_brain.py` inside `ghcr.io/arduino/app-bricks/python-apps-base:0.12.0` (commands in README).
 
@@ -397,12 +496,12 @@ Planned later sessions (adjust as needed):
 
 **LLM: drops parts of multi-part requests (seen 12-03).** "dance then go for a short walk" → wiggle ×3, bow ×3, show_text "DANCE!", send — no walk, yet the reply said "Dancing and walking!". Also adds unasked actions sometimes ("wave hello and show HI" once got an extra wiggle ×2; "do a stretch" became stand/bow/wiggle). Cause: 0.8B model; the two dance examples in the prompt contain no walk, and it latches onto the first idea.
 
-**LLM improvement suggestions — DO NOT implement until RQD2 explicitly asks to improve the model (rule 9).** RQD2 decided 12-03 to keep the model as is. If he asks, these two are the recommended first steps (together; option 2 is the reliable one):
-1. **Prompt (`python/prompts.py`, ~15 min, no latency cost — the static prompt prefix is cached by llama.cpp):** add a rule "Do EVERY part of the request, in order; never claim an action you did not plan", and a multi-part example, e.g. "dance then walk" → `wiggle`, `bow`, `walk forward 2`. Reduces the misses, won't remove them.
-2. **Completeness check (`python/brain.py` / `skills.py`, ~30 min):** after validation, compare skill words in the request (walk, turn, sit, stand, lie/lie down, bow, stretch, wave, wiggle, show/display/screen → show_text, send) with the planned skills. If one is missing, ask the LLM once more with a note ("You forgot: walk. Include every requested action."), validate again; if still missing, run what was planned and say what was left out. Costs ~20 s only when a retry happens. Same idea as the existing validator: deterministic code catches what the model gets wrong. Add tests in `tests/test_brain.py` with the fake LLM.
-Not recommended for now (discussed 12-03): fine-tuning (LoRA off-board → GGUF; contradicts decision 11-27, days of work, and loading a custom GGUF into App Lab is unverified — `arduino-app-cli model` only has list/delete); switching to the installed Gemma 3 1B (could be compared with `tests/bench.py`, likely slower).
+**LLM behaviour 12-05 (bench_skills, 11 examples):** followed 95%, extra actions in ~27% of plans (random wiggle/bow/text/send). walk backward always gets a bow (walk forward doesn't); "wave hello and show HI" mostly waves now but sometimes swaps in shake_paw or puts the wave after the text; "do a stretch" missed once.
+
+**LLM behaviour seen 12-05 (01a1c1b restored, on the robot):** first command "wave hello and show HI" came back with the closing `]` of the actions list missing → whole plan rejected; the repeat gave wiggle/bow/HI/send with no wave (wave → wiggle swap seen before). The model adds things on its own (a `send` to `ME193/q/RQD2`, bow, wiggle) — RQD2 likes this. `sit`/`bow` with `times` still common (dropped by the validator).
 
 **Still unverified:**
+- **prototype2 (12-07):** never flashed/run. Knee limits −75 / 80 not checked for clearance; MG90S torque with the longer legs; balance with the higher body.
 - **MPU-6050:** dead; new module pending (section 8). Until then no fall detection.
 - **Servo jitter (Session 3a, new PCA board) — resolved 12-03 ("Jitter gone", RQD2):** servos buzz/twitch in place while holding, no load, leg clear of the frame. OE grounded, cap fitted, pack 4.98 V, grounds joined, PCA registers verified steady (pulse value constant, prescale 121). Suspects: MG90S deadband hunting, or 3.3 V PWM signal + ground noise (PCA VCC is 3.3 V). Untested: spare servo on same channel, old PCA board, whether it existed on 12-02.
 - PCA9685 raw driver: detected and initialised on the real chip (12-02). Servo motion confirmed after tying OE to GND. [VERIFY] MPU-6050 driver (not wired yet).
@@ -432,5 +531,25 @@ Not recommended for now (discussed 12-03): fine-tuning (LoRA off-board → GGUF;
 | 4b | 12-03 | Robot test: stand/wiggle/walk OK (walk slips: feet redesign), wave too low, turn fell (front heavy). Wave now from sit, hip 50. Added bias / turn_stride / turn_sway; period 3.6, gap 0.3. All motion_check OK; not yet re-tested on the robot. |
 | 4c | 12-03 | Test 2: wave fell onto FR -> v3 wave slides all feet forward under the body (`wave_lean` 18) + rear crouch; turn rocked -> turn_sway 7, bias 6. Test 3: both work. FL horns refitted (mount_servos 0 1), `calibrate.py offset` for all 8: offsets **+8, 0, -3, -12, +7, +3, -9, +7** (ch 0-7) now in CAL (limits kept; FR knee -12 > half a tooth -> horn probably 1 tooth off, refit later if that knee runs short). Wave: FL knee straightened 5 deg (`wave_fl_knee`) - FL foot was lifting. All motion_check OK; offsets + FL trim not yet seen on the robot. Poses were tuned with offsets 0 - re-check them. |
 | 4d | 12-03 | Robot test with the new offsets (RQD2): all poses and wave work, all 4 feet touch the ground. Current GAIT_DEFAULT values (incl. wave_lean 18, wave_fl_knee 5) are the tested ones. turn/walk not re-checked after the offsets. |
-| 4e | 12-03 | End-to-end over MQTT on the robot: "wave hello and show HI on your screen" (wave x2, show_text HI - seen by RQD2, send), "wiggle twice, then sit down", "stand up and turn left 2 steps" - all executed, no errors. LLM 18-24 s per command (102 s with model load). Model sometimes adds unasked actions (extra wiggle) - prompt could be tightened. |
-| 4f | 12-03 | "dance then go for a short walk" → LLM dropped the walk. Discussed fixes (prompt rule + example; completeness check with one retry; fine-tuning not recommended). RQD2: keep the model as is → recorded in section 11, rule 9 added (no LLM changes unless asked). Handoff sections 8/9/11 rewritten for the next session. |
+| 4e | 12-03 | End-to-end over MQTT on the robot: "wave hello and show HI on your screen" (wave x2, show_text HI - seen by RQD2, send), "wiggle twice, then sit down", "stand up and turn left 2 steps" - all executed, no errors. LLM 18-24 s per command (102 s with model load). Model sometimes adds unasked actions (extra wiggle). |
+| 4f | 12-03 | "dance then go for a short walk" → LLM dropped the walk. RQD2: keep the model as is → rule 9 added (no LLM changes unless asked). Handoff sections 8/9/11 rewritten for the next session. |
+| 6 | 12-05 | 12-05: faces feature removed; app restored to GitHub commit 01a1c1b at RQD2's request (the faces prompt changes broke the LLM behaviour he liked). Old version backed up in ~/ArduinoApps-backups/quadbot-2026-12-05-faces. (Sessions 5a–5c of 12-04/05 are recorded in the backup's handoff.md.) Old app moved + tar archive; 01a1c1b copied without git metadata/.cache; CAL/calibration.json/GAIT_DEFAULT identical. Tests all pass; live MQTT: wiggle+sit and celebrate OK, "wave hello and show HI" rejected once (malformed JSON), then OK without a wave. LLM improvement suggestions removed from this file. Non-faces items to bring back: waiting for RQD2. |
+| 6b | 12-05 | RQD2 asked for the 5 motion skills back: pushup/bounce/nod/kick/shake_paw ported from the backup without face code (gait.h + pose_test.py copied, sketch dispatch, mcu mock timings, skills table, 2 prompt skill-list lines; no aliases/examples/times-default). Notes added: feet no longer slip, robot no longer strongly front heavy. Compiled, flashed, MCU motion_check OK; tests pass (32/13/11). Bench: new skills used for push-ups/nod/shake/high five; "kick the ball" gave shake_paw (no kick); old commands unchanged in style. Motions not yet run on the robot. |
+| 6c | 12-05 | Prompt example "kick the ball" → kick 1 added back (RQD2's OK; rule: never remove examples, adding is OK). Tests pass. Bench (llama.cpp direct, nothing sent to the robot, all plans valid): push-ups → pushup 2 ✓; bounce 3 → bounce 3 ✓ (extras gone); nod yes → nod 1 ✓; kick the ball → kick 1 ✓ (was shake_paw/wiggle/bow); shake my hand → shake_paw ✓; "high five, then 2 push-ups" → shake_paw, wiggle 2, bow, HI!, send to `ME193/q/High Five` ✗ (push-ups dropped, unasked send to a made-up topic; the validator allowed it, topic starts with ME193/q/); wave hello + HI → wiggle 2, wave 2, HI ✓; wiggle twice + sit ✓; celebrate → wiggle 2, bow, EXCELLENT! ✓. 9–26 s each (104 s first call). |
+| 6d | 12-05 | New `tests/bench_skills.py` (every skill + multi-part requests, scored exact/extra/missed/rejected, N runs, can test a prompt file without restarting; README). Added examples: high five + push-ups, "come over here" (walk + bow), "stop showing off and just sit" (wiggle + sit). A/B, 3 runs each: followed 63/66 both; exact/extra 52/11 → 45/18; median 11–12 s. Seen with the attitude examples: every walk request got a bow (6/6, copies the example), others got a random wiggle/bow/shake_paw; "wave hello and show HI" → shake_paw instead of wave in 3/3 (also 2/3 without them — the high-five example pulls "hello/HI" to shake_paw). All 12 basic skills followed in every run. Deployed (app restarted), tests pass. |
+| 6e | 12-05 | Added examples "take 3 steps forward" (plain walk) and "wave goodbye" (wave + BYE). bench_skills 3 runs: followed 63/66, exact 44, extra 19, missed 3. walk forward always exact now (3/3), walk backward still always + bow (3/3); "wave hello and show HI" wave present 2/3 (1× wave after the text = scored missed, 1× shake_paw); new miss: "do a stretch" → wiggle/bow/text once. Extras now also on sit, turn, show text (random wiggle/bow/WAVE text/send). Deployed. |
+| 7 | 12-07 | Servos re-plugged by RQD2: FL hip/knee ch 14/15, RL 12/13, FR 0/1, RR 2/3. Added `JOINT_CH[]` + `jointForChannel()` in the sketch (joint index, CAL, poses, gait unchanged); `mount_servos.py`/`calibrate.py` map joint → channel; `calibration.json` channel fields updated. Sketch compiles; not flashed or run on the robot. |
+| 7b | 12-07 | (Flashed afterwards; MCU motion_check all OK.) Channel map confirmed on the robot (RQD2). New legs 67.2/53.134 mm made the robot fall (old 76 mm height → knees clamped). Split leg-dependent numbers into `legs_prototype1.h` (saved, LEGS 1 = byte-identical firmware) and `legs_prototype2.h` (heights ×1.467, knee limits −75/80, poses through new IK); `legs.h` + `#define LEGS` in sketch.ino. Python port of the gait math: all prototype2 motions OK (peak 157 deg/s). Compiles both ways. Not flashed, not run on the robot. |
+| 7c | 12-07 | prototype2 v1 robot test: rear-left servo sagged in walk/wiggle/wave/shake_paw (fell left); stand/sit held. v2: everything taller (walk 116 = stand, lift 7, period 4.2; wave 117/110 …) so knee loads match prototype1. New MPU-6050 wired on the header bus → `IMU_BUS Wire`. Compiled; not flashed. |
+| 7d | 12-07 | IMU face-down fix flashed (roll ≈ 0, upright true), signs confirmed by RQD2; `tools/imu_watch.py`. Fall reflex added (sketch `fallUpdate`, `haltThen`, skill_state `fell`, get_state `falls`; `BridgeMCU` raises on `fell`; new test). Tests pass, compiles; not flashed. |
+| 7e | 12-07 | Fall reflex verified on the robot (tilted in the air → lay down). |
+| 7f | 12-07 | (Handoff: section 9 lists the files to copy for the RL policy.) Fall reflex also works when pushed over mid-wiggle. prototype2 v2: rear-left sag reduced but still a concern. RQD2 has an MJLab RL walking policy to plug into walk forward. |
+| 8 | 12-07 | "say hi" arrived late (sender side) + 129 s model load; fall reflex fired (rear-right knee out of position, fixed by RQD2). `tools/pose_tune.py` written; RQD2 tuned sit + lie_down; poses + front knee max 75 in `legs_prototype2.h`; compiles. |
+| 8b | 12-07 | lie_down -> stand failed (front lifted). Sketch: anything starting from lying goes via P_SIT first (`viaSit`). Compiles; RQD2 to restart + test. |
+| 8c | 12-07 | Still struggled getting up. RQD2: lie_down rested on the rear knees -> P_LIE rear knee 70 -> 65. Compiled, app restarted (flashed): PCA9685 ok, MPU6050 ok. RQD2 to test lie_down -> stand. |
+| 8d | 12-07 | Still failed. P_LIE -> {38,70,18,60}; get-up now rear first: P_RISE (front lie, rear sit) -> P_SIT -> skill/motion. Compiled, flashed (PCA9685 ok, MPU6050 ok). RQD2 to test. |
+| 8e | 12-07 | Rear-first get-up still failed. RQD2: keep the new sit, revert lie_down to {43,-70,-43,70}, remove the get-up code, keep front knee max 75. Compiled, flashed. |
+| 8f | 12-07 | RL walk: rl_walk.h + policy_weights.h (export_policy.py, rl_reference.py), IMU gyro + sim-frame read, `WALK_RL` switch, rl_selftest/rl_imu, pose_test `rltest`/`rlimu`. Flashed: self-test OK, motion_check OK. Not run on the robot. |
+| 9 | 12-07 | Read-only board checks before the RL robot test: self-test + motion_check OK; found ~4% all-0xFF IMU reads accepted as data -> `accelPlausible()` guard in both IMU reads. Flashed (RQD2 OK): checks OK, bad reads now rejected. RQD2: 53.134 mm lower leg is correct -> retrain in sim; rl_walk.h / rl_reference.py leg constants to follow the new walk_task.py. mpuReady re-init on one glitch noted, not fixed. |
+| 9b | 12-07 | RQD2: revert sit to the original pose; don't fix the LLM. P_SIT reverted, compiled, not flashed (restart pending RQD2's OK). Robot fell in wave and other motions over MQTT. |
+| 9c | 12-07 | RQD2: RL walk didn't work -> WALK_RL 0 (IK walk). Compiled, app restarted: flashed with old sit + IMU guard; checks OK. |

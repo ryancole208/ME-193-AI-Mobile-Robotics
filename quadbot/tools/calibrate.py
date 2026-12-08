@@ -27,7 +27,8 @@ you answer y/n. Tighten a limit or measure an offset later only where needed.
 OFFSET MODE (`calibrate.py offset`, added 12-03): measures only the neutral offset of
 each joint (nudge until hip = leg straight down, knee = lower leg straight). Keeps the
 saved direction and limits. Use after refitting a horn (one spline tooth ~ 18 deg).
-Add channel numbers to do only those, e.g. `calibrate.py offset 4`.
+Add JOINT numbers (0-7, not PCA channels) to do only those, e.g. `calibrate.py offset 4`
+(rear-left hip, PCA channel 12). calibration.json is keyed by joint number.
 
 Movement keys (type, then Enter):
     +  / -      1 deg            ++ / --   5 deg
@@ -42,10 +43,11 @@ import sys
 
 from arduino.app_utils import Bridge
 
-JOINTS = [  # PCA9685 channel map (handoff section 2)
+JOINTS = [  # joint index 0-7 (same order as CAL[] in the sketch)
     "front-left hip", "front-left knee", "front-right hip", "front-right knee",
     "rear-left hip", "rear-left knee", "rear-right hip", "rear-right knee",
 ]
+CHANNEL = [14, 15, 0, 1, 12, 13, 2, 3]   # joint index -> PCA9685 channel (JOINT_CH in sketch, 12-07)
 NEUTRAL_HINT = {
     "hip": "leg pointing straight DOWN",
     "knee": "lower leg STRAIGHT, in line with the upper leg",   # knee 0 = straight (Session 3a)
@@ -174,7 +176,7 @@ def offset_joint(ch, name, old):
     offset = jog(ch, old["offset_deg"], f"NEUTRAL: nudge until {NEUTRAL_HINT[kind]}. Offset",
                  lambda o: 90 + o)
     print(f"  {call('servo_off', ch)}")
-    return dict(old, offset_deg=offset)
+    return dict(old, channel=ch, offset_deg=offset)
 
 
 def load():
@@ -191,13 +193,13 @@ def save(cal):
 
 
 def print_table(cal):
-    print("\n// Paste into sketch.ino (offset, direction, min, max), channel order 0-7:")
-    for ch, name in enumerate(JOINTS):
-        c = cal.get(ch)
+    print("\n// Paste into sketch.ino CAL[] (offset, direction, min, max), joint order 0-7:")
+    for j, name in enumerate(JOINTS):
+        c = cal.get(j)
         if c:
-            print(f"  {{{c['offset_deg']:4d}, {c['direction']:+d}, {c['min_deg']:4d}, {c['max_deg']:4d}}},  // {ch} {name}")
+            print(f"  {{{c['offset_deg']:4d}, {c['direction']:+d}, {c['min_deg']:4d}, {c['max_deg']:4d}}},  // {j} {name} (ch {CHANNEL[j]})")
         else:
-            print(f"  // {ch} {name}: NOT CALIBRATED")
+            print(f"  // {j} {name}: NOT CALIBRATED")
 
 
 def main():
@@ -209,34 +211,35 @@ def main():
     call("servos_all_off")
     cal = load()
     if cal:
-        print(f"Already saved: channels {sorted(cal)}")
+        print(f"Already saved: joints {sorted(cal)}")
     args = sys.argv[1:]
     quick = "quick" in args
     offset_mode = "offset" in args
-    only = [int(a) for a in args if a.isdigit()]   # optional: calibrate only these channels
+    only = [int(a) for a in args if a.isdigit()]   # optional: calibrate only these joints (0-7)
     if offset_mode:
         print("OFFSET mode: neutral offset only, direction and limits kept.")
     else:
         print("QUICK mode: direction only, offset 0, default limits." if quick else "FULL mode.")
     input("Robot in the air, servo battery ON? Press Enter to start... ")
 
-    for ch, name in enumerate(JOINTS):
-        if only and ch not in only:
+    for j, name in enumerate(JOINTS):          # cal is keyed by joint index j
+        if only and j not in only:
             continue
+        ch = CHANNEL[j]                         # the PCA channel that joint is plugged into
         if offset_mode:
-            if ch not in cal:
-                print(f"\n{name} (ch {ch}): no saved direction - run quick mode first. Skipped.")
+            if j not in cal:
+                print(f"\n{name} (joint {j}): no saved direction - run quick mode first. Skipped.")
                 continue
-            cal[ch] = offset_joint(ch, name, cal[ch])
+            cal[j] = offset_joint(ch, name, cal[j])
             save(cal)
-            print(f"  saved: {cal[ch]}")
+            print(f"  saved: {cal[j]}")
             continue
-        if ch in cal and not only:
-            if input(f"\n{name} (ch {ch}) already saved {cal[ch]}. Redo? (y/N): ").strip().lower() != "y":
+        if j in cal and not only:
+            if input(f"\n{name} (joint {j}) already saved {cal[j]}. Redo? (y/N): ").strip().lower() != "y":
                 continue
-        cal[ch] = quick_joint(ch, name) if quick else calibrate_joint(ch, name)
+        cal[j] = quick_joint(ch, name) if quick else calibrate_joint(ch, name)
         save(cal)
-        print(f"  saved: {cal[ch]}")
+        print(f"  saved: {cal[j]}")
 
     print_table(cal)
 

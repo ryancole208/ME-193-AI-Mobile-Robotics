@@ -1,15 +1,16 @@
 """Servo mounting helper: test each servo, then hold it at 90 deg while you fit the horn.
 
-For each channel 0-7 in turn:
+For each joint 0-7 in turn (driven on its PCA channel, see CHANNEL):
   1. slow sweep 90 -> 60 -> 120 -> 90 deg (shows the servo works),
   2. hold 90 deg - attach the horn now,
-  3. press Enter -> that servo goes limp, next channel starts.
+  3. press Enter -> that servo goes limp, next joint starts.
 
 Needs the quadbot sketch running on the MCU (start the quadbot app first) and the
 servo battery switched on. Runs in the App Lab Python image so it can use Bridge;
 see README "Mount servos" for the docker command. Ctrl-C or 'q' turns every servo off.
 
-Optional channel numbers do only those, e.g. `mount_servos.py 4` = rear-left hip only.
+Optional JOINT numbers (0-7, not PCA channels) do only those, e.g. `mount_servos.py 4` =
+rear-left hip only (PCA channel 12).
 """
 
 import sys
@@ -17,10 +18,11 @@ import time
 
 from arduino.app_utils import Bridge
 
-JOINTS = [  # PCA9685 channel map (handoff section 2)
+JOINTS = [  # joint index 0-7 (same order as CAL[] in the sketch)
     "front-left hip", "front-left knee", "front-right hip", "front-right knee",
     "rear-left hip", "rear-left knee", "rear-right hip", "rear-right knee",
 ]
+CHANNEL = [14, 15, 0, 1, 12, 13, 2, 3]   # joint index -> PCA9685 channel (JOINT_CH in sketch, 12-07)
 HORN_HINT = {
     "hip": "leg pointing straight DOWN",
     "knee": "lower leg STRAIGHT, in line with the upper leg",   # knee 0 = straight (Session 3a)
@@ -49,14 +51,15 @@ def main():
         print("PCA9685 not found on I2C (0x40) - check SDA/SCL/3.3V/GND. Stopping.")
         return
     call("servos_all_off")
-    only = [int(a) for a in sys.argv[1:] if a.isdigit()]   # optional: only these channels
-    input(f"Switch the servo battery ON, then press Enter to start with channel {only[0] if only else 0}... ")
+    only = [int(a) for a in sys.argv[1:] if a.isdigit()]   # optional: only these joints (0-7)
+    input(f"Switch the servo battery ON, then press Enter to start with joint {only[0] if only else 0}... ")
 
-    for ch, joint in enumerate(JOINTS):
-        if only and ch not in only:
+    for j, joint in enumerate(JOINTS):
+        if only and j not in only:
             continue
+        ch = CHANNEL[j]
         hint = HORN_HINT[joint.split()[-1]]
-        print(f"\n=== Channel {ch}: {joint} ===")
+        print(f"\n=== Joint {j}: {joint} (PCA channel {ch}) ===")
         while True:
             sweep(ch)
             ans = input(f"  Holding 90 deg. Attach horn ({hint}).\n"

@@ -17,7 +17,9 @@ import config
 # Rough durations (seconds) used by the mock, so status/stop can be tested.
 _MOCK_SECONDS = {"stand": 1.5, "sit": 1.5, "lie_down": 2.0, "bow": 2.5, "stretch": 3.0,
                  "show_text": 2.0}
-_MOCK_PER_REP = {"walk": 1.0, "turn": 1.0, "wave": 1.5, "wiggle": 1.0}   # per step / per time
+_MOCK_PER_REP = {"walk": 1.0, "turn": 1.0, "wave": 1.5, "wiggle": 1.0,   # per step / per time
+                 "pushup": 1.7, "bounce": 0.6, "nod": 1.0, "kick": 1.5}
+_MOCK_SECONDS["shake_paw"] = 5.1
 _POSTURE_AFTER = {"sit": "sitting", "lie_down": "lying"}                 # everything else -> standing
 
 
@@ -86,7 +88,8 @@ class BridgeMCU:
     idle. So the MCU never blocks, `halt` (MQTT thread) is handled at once, and the polling
     doubles as the heartbeat (the sketch sits if Python is silent > 5 s while moving).
     No battery sensing (RQD2, 12-03): battery_v is None and battery_ok always True.
-    No IMU yet: the sketch reports imu=false and upright=true (falls are not detected).
+    IMU (12-07): the sketch reports real pitch/roll/upright; its fall reflex (tilt > 45 deg
+    for 0.3 s -> stop + lie_down) ends a running skill with skill_state '... fell'.
     """
 
     POLL_S = 0.1
@@ -133,7 +136,10 @@ class BridgeMCU:
         while time.time() < t_end:
             if stop.wait(self.POLL_S):
                 return False         # brain.stop() already called halt()
-            if self.Bridge.call("skill_state", timeout=2).startswith("idle"):
+            state = self.Bridge.call("skill_state", timeout=2)
+            if state.startswith("idle"):
+                if state.endswith(" fell"):   # MCU fall reflex (12-07): it stopped and lay down
+                    raise RuntimeError("I fell over, so I stopped and lay down")
                 return True
         self.halt()
         raise RuntimeError(f"'{skill}' did not finish in {timeout} s, halted")

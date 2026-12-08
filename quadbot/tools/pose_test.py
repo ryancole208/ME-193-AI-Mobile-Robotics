@@ -3,11 +3,14 @@
 Quadbot app running, servo battery ON. See README "Try poses" for the docker command.
 Type a skill name and Enter: stand, sit, lie_down, bow, stretch.
     walk forward|backward [n]   turn left|right [n]   wave [n]   wiggle [n]
+    pushup [n]   bounce [n]   nod [n]   kick [n]   shake_paw
     text <words>      scroll text on the LED matrix
     check walk forward 3        motion math only, NOTHING moves (limits / joint speed)
     gait              show gait parameters
     g <name> <value>  set one: period stride lift height sway gap (or "g reset"); lost on reset
     j <joint> <deg>   move one joint (calibrated joint degrees, clamped), e.g. "j 1 -20"
+    rltest            RL walk self-test: C policy + reference gait vs tools/rl_reference.py (nothing moves)
+    rlimu [s]         print what the RL policy reads from the IMU, live for s seconds (default 10; nothing moves)
     s <deg/s>         joint speed limit (default 60)
     off               everything limp
     q                 quit (everything limp)
@@ -20,7 +23,7 @@ import time
 from arduino.app_utils import Bridge
 
 SKILLS = ("stand", "sit", "lie_down", "bow", "stretch")
-MOTIONS = ("walk", "turn", "wave", "wiggle")
+MOTIONS = ("walk", "turn", "wave", "wiggle", "shake_paw", "pushup", "bounce", "nod", "kick")
 
 
 def call(name, *args):
@@ -40,8 +43,8 @@ def wait_skill(timeout=40):
 def main():
     print(f"MCU: {call('hw_status')}")
     print(f"Joints: {call('joints_state')}")
-    print("Skills: " + ", ".join(SKILLS) + "  |  walk/turn <dir> [n]  wave/wiggle [n]  text ..  check ..  gait  g ..")
-    print("        j <joint> <deg>  |  s <deg/s>  |  off  |  q")
+    print("Skills: " + ", ".join(SKILLS) + "  |  walk/turn <dir> [n]  wave/wiggle/pushup/bounce/nod/kick [n]  shake_paw  text ..  check ..  gait  g ..")
+    print("        j <joint> <deg>  |  s <deg/s>  |  rltest  |  rlimu [s]  |  off  |  q")
     while True:
         line = input("> ").strip()
         cmd = line.lower().split()
@@ -76,6 +79,13 @@ def main():
             print(call("gait_set", cmd[1], float(cmd[2])))
         elif cmd[0] == "j" and len(cmd) == 3:
             print(call("set_joint", int(cmd[1]), int(cmd[2])))
+        elif cmd[0] == "rltest":
+            print(call("rl_selftest"))
+        elif cmd[0] == "rlimu":
+            t_end = time.time() + (float(cmd[1]) if len(cmd) > 1 else 10)
+            while time.time() < t_end:
+                print(call("rl_imu"))
+                time.sleep(0.5)
         elif cmd[0] == "s" and len(cmd) == 2:
             print(call("set_slew", int(cmd[1])))
         else:

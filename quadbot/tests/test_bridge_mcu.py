@@ -9,17 +9,19 @@ import mcu
 class FakeBridge:
     """Sketch stand-in: run_skill starts a skill that is 'running' for `dur` seconds."""
     def __init__(self):
-        self.calls = []; self.dur = 0.5; self.until = 0; self.imu = False; self.fail_state = False
+        self.calls = []; self.dur = 0.5; self.until = 0; self.imu = False; self.fail_state = False; self.fell = False
     def call(self, name, *args, timeout=None):
         self.calls.append(name)
         if name == "run_skill":
             self.last_run = args
-            if args[0] in ("stand", "sit", "lie_down", "bow", "stretch", "walk", "turn", "wave", "wiggle", "show_text"):
+            if args[0] in ("stand", "sit", "lie_down", "bow", "stretch", "walk", "turn", "wave", "wiggle", "show_text",
+                           "pushup", "bounce", "nod", "kick", "shake_paw"):
                 self.until = time.time() + self.dur
                 return "started " + args[0]
             return "error: unknown skill " + args[0]
         if name == "skill_state":
-            return "running x" if time.time() < self.until else "idle posture=standing"
+            if time.time() < self.until: return "running x"
+            return "idle posture=lying fell" if self.fell else "idle posture=standing"
         if name == "halt":
             self.until = 0
             return "halted, sitting"
@@ -54,6 +56,13 @@ stop.clear()
 m.Bridge.dur = 0.2
 check("walk passes direction + steps", m.run_skill({"skill": "walk", "direction": "backward", "steps": 3}, stop)
       and m.Bridge.last_run == ("walk", "backward", 3))
+m.Bridge.fell = True
+try:
+    m.run_skill({"skill": "walk", "direction": "forward", "steps": 1}, stop); raised = ""
+except RuntimeError as e:
+    raised = str(e)
+check("fall reflex (skill_state '... fell') stops the plan", "fell over" in raised)
+m.Bridge.fell = False
 check("wave passes times", m.run_skill({"skill": "wave", "times": 2}, stop) and m.Bridge.last_run == ("wave", "", 2))
 check("show_text passes the text", m.run_skill({"skill": "show_text", "text": "HI"}, stop)
       and m.Bridge.last_run == ("show_text", "HI", 1))
